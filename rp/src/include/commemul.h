@@ -23,4 +23,12 @@ typedef void (*CommEmulSampleCallback)(uint16_t sample);
 int commemul_init(void);
 void __not_in_flash_func(commemul_poll)(CommEmulSampleCallback callback);
 
+// A second reader of the same ring, with its own position: the ring is
+// written by DMA and never consumed, so any number of readers can follow
+// it. commemul_writeIndex() is where a new reader starts, to skip what
+// came before it.
+uint32_t commemul_writeIndex(void);
+void __not_in_flash_func(commemul_pollFrom)(uint32_t *readIdx,
+                                            CommEmulSampleCallback callback);
+
 #endif  // COMMEMUL_H

@@ -31,6 +31,18 @@ examples:
 ## make emu: run it in Hatari on this computer (emu/emu.mk)
 include emu/emu.mk
 
+## Build the DMA sound emulator TSR and its test (requires stcmd). The
+## root is mounted, as build.sh does, so the version comes from here.
+.PHONY: blaster
+blaster:
+	ST_WORKING_FOLDER=$(CURDIR) stcmd make -C target/atarist/blaster
+
+## Test it: host tests, then DMATEST under Hatari on ST and STE
+.PHONY: blaster-test
+blaster-test: blaster
+	$(MAKE) -C target/atarist/blaster/test test
+	python3 target/atarist/blaster/test/run-hatari.py --matrix
+
 ## Tag this version
 .PHONY: tag
 tag:

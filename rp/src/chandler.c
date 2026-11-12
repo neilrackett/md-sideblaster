@@ -15,6 +15,9 @@
 
 static TransmissionProtocol pendingProtocol;
 static bool protocolPending = false;
+// chandler_ignore's range; empty until it is called
+static uint16_t ignoreFirst = 1;
+static uint16_t ignoreLast = 0;
 
 static uint32_t incrementalCmdCount = 0;
 
@@ -77,6 +80,11 @@ void __not_in_flash_func(chandler_init)() {
   chandler_clear_pending_protocol();
 }
 
+void chandler_ignore(uint16_t first, uint16_t last) {
+  ignoreFirst = first;
+  ignoreLast = last;
+}
+
 /**
  * @brief Register a callback
  *
@@ -117,6 +125,9 @@ void __not_in_flash_func(chandler_addCB)(CommandCallback cb) {
 static inline void __not_in_flash_func(handle_protocol_command)(
     const TransmissionProtocol *protocol) {
   uint16_t size = tprotocol_clamp_payload_size(protocol->payload_size);
+
+  if (protocol->command_id >= ignoreFirst && protocol->command_id <= ignoreLast)
+    return;
 
   if (protocolPending) {
     if (!chandler_protocol_matches_pending(protocol, size)) {

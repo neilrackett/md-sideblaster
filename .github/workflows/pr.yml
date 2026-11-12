@@ -48,6 +48,11 @@ jobs:
       # runner: stub/ stands in for the Pico SDK headers.
       run: make -C rp/test test
 
+    - name: DMA sound emulator host tests
+      # The bus error decoder and the register model, against a fake bus.
+      # Like rp/test, nothing but the compiler.
+      run: make -C target/atarist/blaster/test test
+
     - name: Set up Python
       # target/atarist/build.sh runs a bare "python", which ubuntu-latest
       # does not have; setup-python puts one on PATH. Stdlib only.

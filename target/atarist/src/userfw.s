@@ -120,6 +120,35 @@ HS_SPIN             equ 4000        ; cap on one frame's wait, ~15 ms at 8 MHz
 ; With no RAM block (Malloc failed) the cookie points at the window.
     include "xpad.inc"
 
+; MD/SideBlaster's OPL2. The RP renders it on core 1 into a ring in the
+; window; the hook copies it into a RAM buffer the STE's DMA loops over,
+; and tells the RP how far it has read, which is what paces the RP. These
+; must match rp/src/include/sound.h.
+SB_HEADER           equ $FA2400     ; SOUND_HEADER_OFFSET
+SB_HDR_MAGIC        equ 0           ; word: SB_MAGIC once core 1 is running
+SB_HDR_WRITE        equ 4           ; word: ring offset rendered up to
+SB_MAGIC            equ $5342       ; 'SB'
+SB_RING             equ $FA2800     ; SOUND_RING_OFFSET
+SB_RING_SIZE        equ $2000       ; SOUND_RING_SIZE
+APP_SB_STREAM       equ $5852       ; payload: the ring offset read up to
+SB_DMA_SIZE         equ 2048        ; the RAM buffer: 82 ms at 25,033 Hz
+SB_DMA_MODE         equ $82         ; mono, 25,033 Hz
+SND_COOKIE          equ '_SND'
+SND_DMA8            equ 1           ; _SND bit: 8-bit DMA sound
+SBLA_COOKIE         equ 'SBLA'
+DMA_CTRL            equ $FFFF8901
+DMA_START_H         equ $FFFF8903
+DMA_START_M         equ $FFFF8905
+DMA_START_L         equ $FFFF8907
+DMA_CNT_H           equ $FFFF8909
+DMA_CNT_M           equ $FFFF890B
+DMA_CNT_L           equ $FFFF890D
+DMA_END_H           equ $FFFF890F
+DMA_END_M           equ $FFFF8911
+DMA_END_L           equ $FFFF8913
+DMA_MODE            equ $FFFF8921
+P_COOKIES           equ $5A0
+
 XPAD_BLOCK          equ $FA2300     ; the block itself, in the cartridge window
 ; xpad.inc stops at XPAD_HDR_FIXED because pointer sizes differ between
 ; machines; on the m68k, provider then req follow it, 4 bytes each, then
@@ -141,8 +170,13 @@ XPAD_REQ_PTR_ADDR   equ (XPAD_BLOCK+XB_REQ)
 userfw:
     movem.l d0-d4/a0-a3, -(sp)
 
-    ; Malloc a RAM block for the resident handler + its state.
-    move.l  #(resident_end-resident_start), -(sp)
+    ; Malloc a RAM block for the resident handler + its state, and the
+    ; OPL2's DMA buffer after it when there is to be one (d4: its size,
+    ; or 0). d4 survives the trap.
+    bsr     sb_wanted
+    move.l  #(resident_end-resident_start), d0
+    add.l   d4, d0
+    move.l  d0, -(sp)
     move.w  #GEMDOS_Malloc, -(sp)
     trap    #1
     addq.l  #6, sp
@@ -157,6 +191,11 @@ userfw:
 .uf_copy:
     move.b  (a0)+, (a1)+
     dbf     d1, .uf_copy
+
+    tst.l   d4
+    beq.s   .uf_nosb
+    bsr     sb_install
+.uf_nosb:
 
     ; Save the ADDRESS of the KBDVECS joyvec slot (kbdvecs+24) into the block.
     ; The VBL handler dereferences this live each frame, so it always chains to
@@ -185,7 +224,8 @@ userfw:
     bsr     mirror_block
     lea     (res_block-resident_start)(a3), a0
     move.l  a0, d1                  ; the cookie points at the RAM copy
-    bsr     install_xpad_cookie
+    move.l  #XPAD_COOKIE, d2
+    bsr     install_cookie
 .uf_hook:
 
     ; Hook either the VBL autovector ($70) or the etv_timer subroutine vector
@@ -230,7 +270,8 @@ userfw:
     tst.b   XPAD_FLAG_ADDR
     beq.s   .uf_exit
     move.l  #XPAD_BLOCK, d1         ; nowhere to copy it: the window itself
-    bsr     install_xpad_cookie
+    move.l  #XPAD_COOKIE, d2
+    bsr     install_cookie
 
 .uf_exit:
     movem.l (sp)+, d0-d4/a0-a3
@@ -317,49 +358,105 @@ mirror_block:
     rts
 
 ; -----------------------------------------------------------------------
-; Point the XPAD cookie at the block in d1 (res_block, or the window when
-; there is no RAM block), so any Xpad-aware program can find the controller
-; without going near joyvec.
+; Point the cookie d2 at d1: XPAD at the block (res_block, or the window
+; when there is no RAM block), so any Xpad-aware program can find the
+; controller without going near joyvec; SBLA at the OPL2's API.
 ;
-; The jar is pairs of (id, value) ending in a (0, slots_remaining)
-; terminator. Replace an existing entry, otherwise append if there is room.
+; The jar is pairs of (id, value) ending in a (0, size) terminator, where
+; size is the jar's total number of pairs, terminator included, as Atari
+; defines it. Replace an existing entry, otherwise append if there is room.
 ; Runs from the installer, which is supervisor at boot, so the system
 ; variable at $5A0 is legal to touch here.
 ;
-; Silently does nothing when there is no jar at all, which is TOS 1.0 and
-; nothing else. In: d1 = block. Clobbers d0/a0, both saved by the caller.
+; Silently does nothing when there is no jar at all (TOS before 1.06) or
+; no room in it. In: d1 = value, d2 = id. Clobbers d0/d3/a0, saved by the
+; installer.
 ; -----------------------------------------------------------------------
-install_xpad_cookie:
-    move.l  XPAD_JAR.w, d0
-    beq.s   .xc_done                ; no jar: nothing we can do from here
+install_cookie:
+    move.l  P_COOKIES.w, d0
+    beq.s   .ic_done                ; no jar: nothing we can do from here
     move.l  d0, a0
+    moveq   #0, d3                  ; pairs before the terminator
 
-.xc_scan:
+.ic_scan:
     move.l  (a0), d0
-    beq.s   .xc_append              ; terminator reached
-    cmp.l   #XPAD_COOKIE, d0
-    beq.s   .xc_replace
+    beq.s   .ic_append              ; terminator reached
+    cmp.l   d2, d0
+    beq.s   .ic_replace
     addq.l  #8, a0                  ; next (id, value) pair
-    bra.s   .xc_scan
+    addq.l  #1, d3
+    bra.s   .ic_scan
 
-.xc_replace:
+.ic_replace:
     move.l  d1, 4(a0)
     rts
 
-.xc_append:
-    move.l  4(a0), d0               ; the terminator carries the free count
-    cmp.l   #2, d0
-    blt.s   .xc_done                ; jar full: the caller must enlarge it
+.ic_append:
+    move.l  4(a0), d0               ; the jar's size, in pairs
+    addq.l  #2, d3                  ; what it needs: these, ours, a terminator
+    cmp.l   d0, d3
+    bhi.s   .ic_done                ; jar full: the caller must enlarge it
     ; Lay the new terminator down before overwriting this pair, so a
     ; consumer scanning concurrently never runs off the end of the jar.
     clr.l   8(a0)
-    subq.l  #1, d0
     move.l  d0, 12(a0)
-    move.l  #XPAD_COOKIE, (a0)
     move.l  d1, 4(a0)
+    move.l  d2, (a0)
 
-.xc_done:
+.ic_done:
     rts
+
+; -----------------------------------------------------------------------
+; Is there to be an OPL2 this session? Only with the RP's core 1 running
+; (the window header's magic) and DMA sound to play it through (_SND bit
+; 1, which TOS sets on an STE or Mega STE). Out: d4 = the DMA buffer's
+; size, or 0. Clobbers d0/a0.
+; -----------------------------------------------------------------------
+sb_wanted:
+    moveq   #0, d4
+    cmp.w   #SB_MAGIC, SB_HEADER+SB_HDR_MAGIC
+    bne.s   .sw_done
+    move.l  P_COOKIES.w, d0
+    beq.s   .sw_done
+    move.l  d0, a0
+.sw_scan:
+    move.l  (a0), d0
+    beq.s   .sw_done
+    cmp.l   #SND_COOKIE, d0
+    beq.s   .sw_snd
+    addq.l  #8, a0
+    bra.s   .sw_scan
+.sw_snd:
+    btst    #SND_DMA8, 7(a0)        ; the value's low byte
+    beq.s   .sw_done
+    move.l  #SB_DMA_SIZE, d4
+.sw_done:
+    rts
+
+; -----------------------------------------------------------------------
+; Set the OPL2 up in the RAM block a3: the DMA buffer is the SB_DMA_SIZE
+; bytes after it, the API's entry points become addresses in the block,
+; and the SBLA cookie points at the API. Clobbers d0-d3/a0-a1.
+; -----------------------------------------------------------------------
+sb_install:
+    lea     (res_sb-resident_start)(a3), a0
+    move.l  a3, d0
+    add.l   #(resident_end-resident_start), d0
+    move.l  d0, SB_BUF(a0)
+    lea     (res_api-resident_start)(a3), a1
+    lea     (sb_write-resident_start)(a3), a0
+    move.l  a0, API_WRITE(a1)
+    lea     (sb_status-resident_start)(a3), a0
+    move.l  a0, API_STATUS(a1)
+    lea     (sb_open-resident_start)(a3), a0
+    move.l  a0, API_OPEN(a1)
+    lea     (sb_close-resident_start)(a3), a0
+    move.l  a0, API_CLOSE(a1)
+    lea     (sb_delay-resident_start)(a3), a0
+    move.l  a0, API_DELAY(a1)
+    move.l  a1, d1
+    move.l  #SBLA_COOKIE, d2
+    bra     install_cookie
 
 ; -----------------------------------------------------------------------
 ; Resident block — copied verbatim into RAM and run from there. Must be
@@ -478,6 +575,7 @@ do_inject:
 .di_done:
     bsr.s   do_xpad
     bsr     do_rumble
+    bsr     do_sb
     rts
 
     even
@@ -571,8 +669,154 @@ do_rumble:
     and.b   d0, d1                  ; on before, all off now: owe one repeat
     move.b  d1, RQ_QUIET(a2)
     lea     res_rq_frame(pc), a1
-    bsr.s   res_send
+    bsr     res_send
 .dr_done:
+    rts
+
+    even
+; do_sb — the OPL2's half of the tick. While a program has the device
+; open, start the DMA looping over the RAM buffer, then on every tick
+; refill what it has played since the last one from the RP's ring, as
+; much as the RP has rendered, and tell the RP how far we have read. The
+; RP renders ahead of that, so this is what paces it. Only the hook
+; touches the DMA or sends to the RP: the API (below) only sets flags,
+; so it can be called from user mode, and frames never interleave.
+; Free to clobber registers: do_inject's callers saved them all.
+do_sb:
+    lea     res_sb(pc), a2
+    tst.l   SB_BUF(a2)
+    beq     .ds_done                ; no OPL2 this session
+    move.b  SB_WANT(a2), d0
+    cmp.b   SB_RUN(a2), d0
+    beq.s   .ds_steady
+    move.b  d0, SB_RUN(a2)
+    tst.b   d0
+    bne.s   .ds_start
+    clr.b   DMA_CTRL.w              ; closed: stop, and the RP stops too
+    rts                             ; once our frames stop
+
+.ds_start:
+    move.l  SB_BUF(a2), a0          ; silence to start with
+    move.w  #(SB_DMA_SIZE/4-1), d1
+.ds_clear:
+    clr.l   (a0)+
+    dbf     d1, .ds_clear
+    clr.b   DMA_CTRL.w
+    move.l  SB_BUF(a2), d0
+    move.b  d0, DMA_START_L.w
+    lsr.l   #8, d0
+    move.b  d0, DMA_START_M.w
+    lsr.l   #8, d0
+    move.b  d0, DMA_START_H.w
+    move.l  SB_BUF(a2), d0
+    add.l   #SB_DMA_SIZE, d0
+    move.b  d0, DMA_END_L.w
+    lsr.l   #8, d0
+    move.b  d0, DMA_END_M.w
+    lsr.l   #8, d0
+    move.b  d0, DMA_END_H.w
+    move.b  #SB_DMA_MODE, DMA_MODE.w
+    move.b  #3, DMA_CTRL.w          ; play, looping
+    clr.w   SB_W(a2)
+    move.w  SB_HEADER+SB_HDR_WRITE, d0
+    and.w   #(SB_RING_SIZE-4), d0
+    move.w  d0, SB_R(a2)            ; read from where the RP has got to
+    bra     .ds_report
+
+.ds_steady:
+    tst.b   d0
+    beq     .ds_done                ; closed
+    ; Where the DMA is, read as STDL does: middle and high again, so a
+    ; carry between the reads cannot give a position 256 bytes out.
+.ds_cnt:
+    move.b  DMA_CNT_H.w, d1
+    move.b  DMA_CNT_M.w, d2
+    move.b  DMA_CNT_L.w, d3
+    cmp.b   DMA_CNT_M.w, d2
+    bne.s   .ds_cnt
+    cmp.b   DMA_CNT_H.w, d1
+    bne.s   .ds_cnt
+    lsl.w   #8, d2
+    move.b  d3, d2                  ; low word of the play address
+    sub.w   SB_BUF+2(a2), d2
+    and.w   #(SB_DMA_SIZE-1), d2    ; the play offset in the buffer
+    ; Room: what it has played since we last wrote, less a long's grace.
+    move.w  d2, d4
+    sub.w   SB_W(a2), d4
+    subq.w  #4, d4
+    and.w   #(SB_DMA_SIZE-4), d4
+    ; Rendered and not yet read.
+    move.w  SB_HEADER+SB_HDR_WRITE, d5
+    sub.w   SB_R(a2), d5
+    and.w   #(SB_RING_SIZE-4), d5
+    cmp.w   d4, d5
+    bhs.s   .ds_piece
+    move.w  d5, d4                  ; d4 = bytes to copy, a multiple of 4
+    ; In pieces that wrap neither the buffer nor the ring.
+.ds_piece:
+    tst.w   d4
+    beq.s   .ds_report
+    move.w  #SB_DMA_SIZE, d5
+    sub.w   SB_W(a2), d5
+    move.w  #SB_RING_SIZE, d6
+    sub.w   SB_R(a2), d6
+    cmp.w   d5, d6
+    bhs.s   .ds_k1
+    move.w  d6, d5
+.ds_k1:
+    cmp.w   d4, d5
+    bls.s   .ds_k2
+    move.w  d4, d5                  ; this piece
+.ds_k2:
+    move.l  SB_BUF(a2), a1
+    add.w   SB_W(a2), a1
+    lea     SB_RING, a0
+    add.w   SB_R(a2), a0
+    move.w  d5, d6
+    lsr.w   #2, d6
+    subq.w  #1, d6
+.ds_copy:
+    move.l  (a0)+, (a1)+
+    dbf     d6, .ds_copy
+    add.w   d5, SB_W(a2)
+    and.w   #(SB_DMA_SIZE-1), SB_W(a2)
+    add.w   d5, SB_R(a2)
+    and.w   #(SB_RING_SIZE-1), SB_R(a2)
+    sub.w   d5, d4
+    bra.s   .ds_piece
+
+.ds_report:
+    lea     res_sb_frame(pc), a1
+    move.w  SB_R(a2), 8(a1)
+    bsr.s   res_send
+.ds_done:
+    rts
+
+    even
+; The OPL2's API, which the SBLA cookie's struct points at (fixed up to
+; addresses in the RAM block by sb_install). C's calling convention:
+; arguments on the stack, as longs, result in d0, d0-d1/a0-a1 free.
+; They only touch RAM, so a program can call them from user mode; the
+; hook does the rest.
+sb_open:
+    lea     res_sb(pc), a0
+    st      SB_WANT(a0)
+    moveq   #0, d0
+    rts
+
+sb_close:
+    lea     res_sb(pc), a0
+    sf      SB_WANT(a0)
+    rts
+
+; Register writes, the status register and delays: the next step. For now
+; the RP plays a test pattern while the device is open.
+sb_write:
+sb_delay:
+    rts
+
+sb_status:
+    moveq   #0, d0
     rts
 
     even
@@ -666,6 +910,39 @@ XM_SEEN             equ 2           ; word: the RP's seq at the last copy
 res_xm:
     dc.b    0, 0
     dc.w    0
+    even
+; The SBLA cookie's struct, struct blaster_api in
+; target/atarist/blaster/src/blaster.h at version 2: the same cookie as
+; the DMA emulator's, which on a plain ST is the one that answers. The
+; entry points are filled in by sb_install.
+API_WRITE           equ 12
+API_STATUS          equ 16
+API_OPEN            equ 28
+API_CLOSE           equ 32
+API_DELAY           equ 36
+res_api:
+    dc.l    SBLA_COOKIE             ; magic
+    dc.w    2                       ; version
+    dc.w    1                       ; backend: the Multi-device
+    dc.l    2                       ; flags: OPL2
+    dc.l    0, 0                    ; adlibWrite, adlibStatus
+    dc.l    0, 0                    ; stats, log: the emulator's, not ours
+    dc.l    0, 0, 0                 ; open, close, delay
+    even
+; do_sb's state, at these offsets from res_sb.
+SB_BUF              equ 0           ; long: the DMA buffer, 0 = no OPL2
+SB_W                equ 4           ; word: buffer offset written up to
+SB_R                equ 6           ; word: ring offset read up to
+SB_WANT             equ 8           ; byte: a program has it open
+SB_RUN              equ 9           ; byte: the DMA is playing it
+res_sb:
+    dc.l    0
+    dc.w    0, 0
+    dc.b    0, 0
+    even
+res_sb_frame:
+    dc.w    APP_SB_STREAM, 6, 0, 0  ; command, size, token (unused)
+    dc.w    0                       ; ring offset read up to
     even
 orig_hook:
     dc.l    0                      ; saved original handler at the hooked vector

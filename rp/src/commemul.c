@@ -83,7 +83,17 @@ int commemul_init(void) {
   return 0;
 }
 
-void __not_in_flash_func(commemul_poll)(CommEmulSampleCallback callback) {
+uint32_t commemul_writeIndex(void) {
+  if (!commInitialized) {
+    return 0;
+  }
+  uint32_t transfersWritten =
+      COMM_DMA_TRANSFER_COUNT - dma_hw->ch[commDmaChannel].transfer_count;
+  return transfersWritten & COMM_RING_MASK;
+}
+
+void __not_in_flash_func(commemul_pollFrom)(uint32_t *readIdx,
+                                            CommEmulSampleCallback callback) {
   if ((!commInitialized) || (callback == NULL)) {
     return;
   }
@@ -92,8 +102,12 @@ void __not_in_flash_func(commemul_poll)(CommEmulSampleCallback callback) {
       COMM_DMA_TRANSFER_COUNT - dma_hw->ch[commDmaChannel].transfer_count;
   uint32_t writeIdx = transfersWritten & COMM_RING_MASK;
 
-  while (commReadIdx != writeIdx) {
-    callback(commRing[commReadIdx]);
-    commReadIdx = (commReadIdx + 1u) & COMM_RING_MASK;
+  while (*readIdx != writeIdx) {
+    callback(commRing[*readIdx]);
+    *readIdx = (*readIdx + 1u) & COMM_RING_MASK;
   }
+}
+
+void __not_in_flash_func(commemul_poll)(CommEmulSampleCallback callback) {
+  commemul_pollFrom(&commReadIdx, callback);
 }

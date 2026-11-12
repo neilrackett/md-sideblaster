@@ -38,6 +38,7 @@
 #include "rumble.h"
 #include "sdcard.h"
 #include "select.h"
+#include "sound.h"
 #include "target_firmware.h"  // Include the target firmware binary
 #include "term.h"
 
@@ -866,6 +867,12 @@ static void exitToGemDesktop(void) {
   putBoolSetting(ACONFIG_PARAM_HOOK, etvMode);
   putBoolSetting(ACONFIG_PARAM_XPAD, xpadMode);
   saveSettings();
+
+  // The OPL2, on core 1. Started here, after the last settings save,
+  // because settings.c writes flash without pausing the other core; and
+  // before the installer runs, so core 1 is already reading ROM3 when the
+  // resident first sends to it.
+  sound_start();
 
   // The joystick injection hook only matters once a game is running, so install
   // it now, as we leave the terminal for the desktop. Installing it earlier

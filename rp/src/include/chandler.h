@@ -100,4 +100,10 @@ void __not_in_flash_func(chandler_loop)();
 
 void __not_in_flash_func(chandler_addCB)(CommandCallback cb);
 
+// Command ids first..last are someone else's: core 1 reads the ROM3 ring
+// for them itself (sound.c). Frames with these ids are parsed past, never
+// made pending, so a stream of them cannot crowd out other commands, which
+// share the one pending slot.
+void chandler_ignore(uint16_t first, uint16_t last);
+
 #endif  // CHANDLER_H

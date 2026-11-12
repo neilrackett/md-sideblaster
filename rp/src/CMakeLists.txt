@@ -155,7 +155,30 @@ target_sources(${PROJECT_NAME} PRIVATE
         term.c
         tprotocol.c
         xpadstate.c
+        sound.c
         settings/settings.c)
+
+# MD/SideBlaster's OPL2: md-doom's copy of rp2040-doom's emu8950, its slot
+# renderer and the renderer's Cortex-M0+ inner loops, driven by sound.c on
+# core 1. The flags are md-doom's, which mdfw.ini repeats for EmuMD.
+set(OPL_SOURCES
+        ${CMAKE_CURRENT_LIST_DIR}/opl/emu8950.c
+        ${CMAKE_CURRENT_LIST_DIR}/opl/slot_render.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/opl/slot_render_pico.S)
+target_sources(${PROJECT_NAME} PRIVATE ${OPL_SOURCES})
+set_source_files_properties(${OPL_SOURCES} PROPERTIES COMPILE_OPTIONS
+        "-Wno-unused-function;-Wno-unused-variable;-Wno-unused-but-set-variable")
+# emu8950's slot struct embeds the renderer's without a name, so every
+# file that includes emu8950.h needs this to see the same layout.
+set_source_files_properties(${OPL_SOURCES} sound.c PROPERTIES COMPILE_FLAGS
+        "-fms-extensions")
+target_compile_definitions(${PROJECT_NAME} PRIVATE
+        USE_EMU8950_OPL=1 EMU8950_SLOT_RENDER=1 EMU8950_ASM=1 EMU8950_NO_RATECONV=1
+        EMU8950_NO_WAVE_TABLE_MAP=1 EMU8950_NO_TLL=1 EMU8950_NO_FLOAT=1
+        EMU8950_NO_TIMER=1 EMU8950_NO_TEST_FLAG=1 EMU8950_SIMPLER_NOISE=1
+        EMU8950_SHORT_NOISE_UPDATE_CHECK=1 EMU8950_LINEAR_SKIP=1
+        EMU8950_LINEAR_END_OF_NOTE_OPTIMIZATION=1 EMU8950_NO_PERCUSSION_MODE=1
+        EMU8950_LINEAR=1)
 
 # Create map/bin/hex/uf2 files
 pico_add_extra_outputs(${PROJECT_NAME})
@@ -167,6 +190,8 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     no-OS-FatFS-SD-SDIO-SPI-RPi-Pico                # FATFS library   
     pico_stdlib              # Core functionality
     pico_multicore          # Multicore support
+    pico_flash              # flash_safe_execute: core 1 runs the OPL2
+    hardware_interp         # emu8950's slot renderer, on core 1
     httpc                    # HTTP client
     settings                 # Custom settings library
     u8g2                     # for display
