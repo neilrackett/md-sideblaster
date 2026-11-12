@@ -1,6 +1,6 @@
 # MD/SideBlaster milestones
 
-> **Delete this file once milestone 9 (the release) is in place.** It only
+> **Delete this file once milestone 10 (the release) is in place.** It only
 > exists to carry the work across sessions. Everything that lasts belongs in
 > `AGENTS.md`, which already has a section for each piece.
 
@@ -125,10 +125,52 @@ it prints core 1's load and peak, per mille, and the UART logs them too. The
 load is not known yet: EmuMD runs core 1 as a host thread, so its figures mean
 nothing.
 
-**What the figure decides:**
+**Measure several builds in one session.** Prepare them together and note
+SBTEST's load and peak for each:
+
+| Build | What changes | What it tells us |
+| --- | --- | --- |
+| A | nothing: 225 MHz, as built | the baseline |
+| B | emu8950's inner loops copied into RAM | what running from flash costs |
+| C | the plain renderer, with rhythm mode on | whether the drums can come cheaply (milestone 7) |
+| D | 400 MHz, or 300 MHz (see below) | what an overclock buys |
+
+- **Build B.** The asm loops are in `.text.slot_render_asm`, and
+  `slot_render.cpp` is in flash too. So they run through the 16 KB XIP cache,
+  which core 1 shares with Bluetooth on core 0. Copying them into RAM costs a
+  few KB of RAM and no change of clock.
+- **Build C** needs `EMU8950_LINEAR`, `EMU8950_SLOT_RENDER` and
+  `EMU8950_NO_PERCUSSION_MODE` off, and `sound.c` calling `OPL_calc_buffer`
+  (int16) in place of `OPL_calc_buffer_linear` (int32).
+
+**What the figures decide:**
 - the latency, now about 120 ms (a 2 KB DMA buffer plus 1 KB of lead);
-- whether 225 MHz is enough. A faster clock would need the CYW43 PIO clock
-  divider checked.
+- how to do the drums (milestone 7);
+- whether to overclock at all.
+
+**Overclocking, if it is needed.** The RP2040 has one system clock, so this
+speeds up the whole chip, not core 1 alone. MD/Speccy and MD/DOOM run at
+400 MHz, and the three things they change all apply here:
+1. **Voltage before clock.** Set 1.30 V (`VREG_VOLTAGE_1_30`) **before** the
+   clock, then allow 10 ms for it to settle. `main.c` sets the clock first,
+   which is safe only at the default 1.10 V.
+2. **Bus timing.** Make `SAMPLE_DIV_FREQ` (in `constants.h`, now `1.f`) the
+   clock divided by 225 MHz. The cartridge bus PIO programs then keep their
+   timing.
+3. **Flash speed.** Set `PICO_FLASH_SPI_CLKDIV=4`, for both the firmware and
+   `bs2_default`.
+
+**What's new here is the radio.** Neither MD/Speccy nor MD/DOOM runs the
+CYW43.
+- Its PIO SPI link is clocked from the system clock through a divider of 2, so
+  at 400 MHz it would run 78% faster than it does now.
+- Setting `CYW43_PIO_CLOCK_DIV_INT=4` keeps it at or below today's speed.
+- Then check on hardware:
+  - the terminal appears;
+  - pads pair, and reconnect after a power cycle (which writes the pairing
+    keys to flash);
+  - the joystick and rumble work.
+- EmuMD has no clock, so it can't test any of this.
 
 Also check that the pads and rumble still work with core 1 running.
 
@@ -146,6 +188,16 @@ Also check that the pads and rumble still work with core 1 running.
 - **An `outp`/`inp` shim for `0x388`/`0x389`**, beside `adlibWrite` and
   `adlibStatus`.
 - **Remove the test pattern.**
+- **Guard rhythm mode until the drums are done.** In our build
+  (`EMU8950_NO_PERCUSSION_MODE`), a write to `$BD` with bit 5 set hits an
+  assert.
+  - In EmuMD, that stops the emulator.
+  - Device builds have `NDEBUG`, so there the drum key bits switch on ordinary
+    operators, which play wrong tones.
+  - So clear bit 5 before a write reaches emu8950.
+- **Keep timer writes (`$02` to `$04`) on the ST.** Our emu8950 is built with
+  `EMU8950_NO_TIMER`, and prints a warning each time a timer starts; that print
+  would run on core 1. The ST fakes the status register anyway.
 - **Stop the DMA when a program exits without closing the device.** Today it is
   left running.
 - **Tighten the latency**, based on milestone 3's figure.
@@ -161,11 +213,50 @@ when it has the OPL2 flag.
 
 This is the first real-world test.
 
-**Check first** whether Keen's music uses rhythm mode (`$BD`). emu8950's
-optimised renderer has none (`EMU8950_NO_PERCUSSION_MODE`), so its drums would
-be silent.
+**Check first** whether Keen's music turns on rhythm mode: scan its music for
+writes to `$BD` with bit 5 set.
+- If it does, milestone 7 (the drums) comes before this one.
+- If not, the drums can wait.
 
-### 7. The Multi-device backend for plain STs
+### 7. Drums: the OPL2's rhythm mode
+
+Rhythm mode (`$BD` bit 5) is the only part of the OPL2 still missing.
+
+- **Already working:** the nine melodic channels; both operator connections,
+  with feedback; the four waveforms; vibrato and tremolo depth; key scaling;
+  note select.
+- **Not supported:** CSM speech mode. Games don't use it.
+
+**Why it's missing.** We use rp2040-doom's fast renderer, which renders one
+operator at a time across a whole block of samples. The drums can't work that
+way:
+- the hi-hat, snare and cymbal share a noise generator;
+- the hi-hat and cymbal mix each other's phase;
+- the snare's phase comes from the hi-hat's.
+
+So they have to be computed together, a sample at a time. Doom's music doesn't
+use rhythm mode, so rp2040-doom left it out. The plain renderer in the same
+`emu8950.c` has it.
+
+**Two ways to add it.** Milestone 3's build C decides between them.
+1. **Switch to the plain renderer.**
+   - It needs build flags and one changed call (see build C).
+   - It gives the complete OPL2, with almost no new code.
+   - But it renders every operator a sample at a time. Take it if it fits on
+     core 1.
+2. **Add the drums to the fast renderer.**
+   - The melodic channels stay fast.
+   - The bass drum is channel 7 at double level, and the tom is a single plain
+     operator.
+   - The hi-hat, snare and cymbal need a new sample-by-sample loop in C, with
+     an envelope that matches `slot_render`'s.
+   - It's a few hundred lines, tested on the host against the plain renderer
+     with the same register writes.
+
+**Either way, rebalance the mix.** Drums play at full level where melodic
+channels are halved, so with `MUSIC_SHIFT` at 6 the 8-bit output would clip.
+
+### 8. The Multi-device backend for plain STs
 
 Phase 2 of the DMA side. BLASTER gets `backend_md` in place of the 68000
 replay.
@@ -180,7 +271,7 @@ replay.
 - **Testing:** in Hatari or EmuMD as a plain ST only. The Mega STE can't test
   it.
 
-### 8. Phase 1 leftovers
+### 9. Phase 1 leftovers
 
 - **Real software:**
   - GEM sample players and STE tracker replays on BLASTER (the user picks the
@@ -192,7 +283,7 @@ replay.
 - **If register access is too slow:** an asm fast path for `move.b/w` from Dn
   or `#imm` to and from abs.w, and a byte fast path in the register model.
 
-### 9. Release (final milestone)
+### 10. Release (final milestone)
 
 - **Decide on the product rename** in `desc/app.json`, the README and the
   CHANGELOG. This is the user's decision, and it is still open.
