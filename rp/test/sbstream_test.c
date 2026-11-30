@@ -1,0 +1,236 @@
+/*
+ * Copyright (C) 2026 Neil Rackett
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/**
+ * File: sbstream_test.c
+ * Description: Host test for MD/SideBlaster's stream timing and levels
+ * (sbstream.h).
+ *
+ * The music's timing is what is at stake. A program ticking at 560 Hz
+ * and a hook ticking at 50 Hz must come out as notes 560 Hz apart, a
+ * fixed latency after they were made, and never in a different order;
+ * a program that keeps no time must still be heard promptly. The levels
+ * must put a low note in the bass and a high one in the treble. Run it
+ * with `make -C rp/test`.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "include/sbstream.h"
+#include "include/sound.h"
+
+static int failures;
+static void check(int ok, const char *what)
+{
+    printf("%-60s %s\n", what, ok ? "ok" : "FAIL");
+    if (!ok) failures++;
+}
+
+static uint16_t overflowed[4096];
+static unsigned nOverflowed;
+static void overflow(void *ctx, uint16_t w)
+{
+    (void)ctx;
+    if (nOverflowed < 4096) overflowed[nOverflowed++] = w;
+}
+
+static sbstream s;
+
+/* Pop everything, recording where each write was due. */
+static unsigned drain(uint16_t *pos, uint16_t *word, unsigned max)
+{
+    unsigned n = 0;
+    while (s.head != s.tail && n < max) {
+        pos[n] = s.q[s.head].pos;
+        word[n] = s.q[s.head].word;
+        s.head = (uint16_t)((s.head + 1u) % SBSTREAM_QUEUE);
+        n++;
+    }
+    return n;
+}
+
+int main(void)
+{
+    static uint16_t ev[2048], pos[8192], word[8192];
+    unsigned n, total = 0;
+    uint16_t heard = 1000, now = 0, first;
+    double tickFrames = SOUND_RATE / 560.0, acc = 0;
+    int worst = 0, order = 1;
+
+    printf("sbstream: timing\n\n");
+
+    /* A program at 560 Hz writing one key-on a tick, the hook at 50 Hz
+     * sending what it made; the ST's DMA hears 25033/50 frames a tick. */
+    sbstream_reset(&s);
+    for (int hook = 0; hook < 200; hook++) {
+        unsigned k = 0;
+        first = now;
+        for (int tick = 0; tick < 11 + (hook % 5 == 0); tick++) {
+            uint16_t d;
+            ev[k++] = (uint16_t)(0xB000 | (total + tick) % 256);
+            acc += tickFrames;
+            d = (uint16_t)acc;
+            acc -= d;
+            ev[k++] = SBSTREAM_DELAY;
+            ev[k++] = d;
+            now = (uint16_t)(now + d);
+        }
+        sbstream_frame(&s, heard, now, first, ev, k, overflow, NULL);
+        heard = (uint16_t)(heard + 25033 / 50 + (hook % 3 == 0));
+        n = drain(pos + total, word + total, 8192 - total);
+        total += n;
+    }
+    check(total > 2000 && nOverflowed == 0, "every write is queued");
+    for (unsigned i = 1; i < total; i++) {
+        int gap = (int16_t)(uint16_t)(pos[i] - pos[i - 1]);
+        if (gap < 0) order = 0;
+        /* after the clock has settled, ticks keep their spacing */
+        if (i > 400) {
+            int err = abs(gap - (int)(tickFrames + 0.5));
+            if (err > worst) worst = err;
+        }
+    }
+    check(order, "never out of order");
+    printf("    worst spacing error after settling: %d frames\n", worst);
+    check(worst <= 2, "560 Hz ticks stay 560 Hz apart, within 2 frames");
+    {
+        /* the last write was made "now": it must land a latency after
+         * what the ST was hearing when it was sent */
+        uint16_t lastHeard = (uint16_t)(heard - 25033 / 50 - 1);
+        int lat = (int16_t)(uint16_t)(pos[total - 1] - lastHeard);
+        printf("    last write's latency: %d frames (target %u)\n", lat,
+               SOUND_LATENCY);
+        check(abs(lat - (int)SOUND_LATENCY) < 120,
+              "writes land about SOUND_LATENCY after they were made");
+    }
+
+    /* A program that never calls adlibDelay. */
+    sbstream_reset(&s);
+    heard = 5000;
+    for (int hook = 0; hook < 6; hook++) {
+        ev[0] = 0x4010;
+        sbstream_frame(&s, heard, 77, 77, ev, 1, overflow, NULL);
+        n = drain(pos, word, 10);
+        if (hook >= SBSTREAM_STILL_FRAMES) {
+            check(n == 1 && pos[0] == (uint16_t)(heard + SOUND_LATENCY),
+                  "no delays: a write plays a latency after its tick");
+        }
+        heard = (uint16_t)(heard + 500);
+    }
+
+    /* A big step back in the clock must not reorder writes. */
+    sbstream_reset(&s);
+    ev[0] = 0xA011;
+    sbstream_frame(&s, 1000, 100, 100, ev, 1, overflow, NULL);
+    ev[0] = 0xA012;
+    sbstream_frame(&s, 1000, 120, 119, ev, 1, overflow, NULL);
+    n = drain(pos, word, 10);
+    check(n == 2 && (int16_t)(uint16_t)(pos[1] - pos[0]) >= 0,
+          "a clock that steps back cannot reorder writes");
+
+    /* Bank and reset markers travel in order with the writes; anything
+     * else in $00xx is dropped, and so is a delay's count. */
+    sbstream_reset(&s);
+    {
+        uint16_t e[] = {SBSTREAM_RESET, SBSTREAM_BANK1, 0x0501, 0x0007,
+                        SBSTREAM_DELAY, 0x0010, SBSTREAM_BANK0, 0xB020};
+        sbstream_frame(&s, 0, 0x20, 0x10, e, 8, overflow, NULL);
+        n = drain(pos, word, 10);
+        check(n == 5 && word[0] == SBSTREAM_RESET &&
+                  word[1] == SBSTREAM_BANK1 && word[2] == 0x0501 &&
+                  word[3] == SBSTREAM_BANK0 && word[4] == 0xB020,
+              "markers keep their place; unknown controls are dropped");
+        check((uint16_t)(pos[3] - pos[2]) == 0x10,
+              "a delay moves what follows it on");
+    }
+
+    /* due and until. */
+    sbstream_reset(&s);
+    ev[0] = 0x2001;
+    sbstream_frame(&s, 0, 0, 0, ev, 1, overflow, NULL);
+    {
+        uint16_t at = s.q[s.head].pos, w;
+        check(sbstream_until(&s, (uint16_t)(at - 40), 64) == 40,
+              "until counts the frames to the next write");
+        check(sbstream_until(&s, (uint16_t)(at - 100), 64) == 64,
+              "until stops at its limit");
+        check(!sbstream_due(&s, (uint16_t)(at - 1), &w),
+              "a write is not due before its frame");
+        check(sbstream_due(&s, at, &w) && w == 0x2001 && s.late == 0,
+              "it is due at its frame, and not late");
+    }
+    ev[0] = 0x2002;
+    sbstream_frame(&s, 0, 0, 0, ev, 1, overflow, NULL);
+    {
+        uint16_t at = s.q[s.head].pos, w;
+        check(sbstream_due(&s, (uint16_t)(at + 5), &w) && s.late == 1,
+              "one played after its frame is counted late");
+    }
+
+    /* A full queue plays everything at once, in order. */
+    sbstream_reset(&s);
+    nOverflowed = 0;
+    for (unsigned i = 0; i < SBSTREAM_QUEUE + 10; i++)
+        ev[0] = (uint16_t)(0x2000 + i % 256),
+        sbstream_frame(&s, 0, 0, 0, ev, 1, overflow, NULL);
+    check(nOverflowed == SBSTREAM_QUEUE && overflowed[0] == 0x2000 &&
+              overflowed[SBSTREAM_QUEUE - 1] ==
+                  (uint16_t)(0x2000 + (SBSTREAM_QUEUE - 1) % 256),
+          "a full queue is played at once, oldest first");
+
+    printf("\nsbstream: levels\n\n");
+    check(sblevels_log(0) == 0 && sblevels_log(1) == 0 &&
+              sblevels_log(2) == 16 && sblevels_log(3) == 24 &&
+              sblevels_log(1024) == 160 && sblevels_log(1u << 20) == 255,
+          "levels are 16 to a doubling, clamped at 255");
+    {
+        sblevels l;
+        sblevel_record r;
+        int t = 0;
+
+        sblevels_reset(&l);
+        for (int b = 0; b < 4; b++) {
+            for (unsigned i = 0; i < SOUND_BLOCK_FRAMES; i++, t++)
+                sblevels_add(&l, (t / 208) % 2 ? 8000 : -8000); /* 60 Hz */
+            memset(&r, 0, sizeof r);
+            sblevels_finish(&l, &r);
+        }
+        printf("    60 Hz:  level %u bands %u %u %u %u\n", r.level,
+               r.band[0], r.band[1], r.band[2], r.band[3]);
+        check(r.band[0] > r.band[3] + 20, "a low note is in the bass");
+
+        sblevels_reset(&l);
+        for (int b = 0; b < 4; b++) {
+            for (unsigned i = 0; i < SOUND_BLOCK_FRAMES; i++, t++)
+                sblevels_add(&l, (t / 2) % 2 ? 8000 : -8000); /* 6 kHz */
+            memset(&r, 0, sizeof r);
+            sblevels_finish(&l, &r);
+        }
+        printf("    6 kHz:  level %u bands %u %u %u %u\n", r.level,
+               r.band[0], r.band[1], r.band[2], r.band[3]);
+        check(r.band[3] > r.band[0] + 20, "a high note is in the treble");
+
+        /* silence, then a thump: a beat */
+        sblevels_reset(&l);
+        for (int b = 0; b < 8; b++) {
+            for (unsigned i = 0; i < SOUND_BLOCK_FRAMES; i++, t++)
+                sblevels_add(&l, b < 7 ? 0 : ((t / 208) % 2 ? 12000 : -12000));
+            memset(&r, 0, sizeof r);
+            sblevels_finish(&l, &r);
+        }
+        check(r.beat == 255, "bass out of silence is a full beat");
+        for (int b = 0; b < 40; b++) {
+            for (unsigned i = 0; i < SOUND_BLOCK_FRAMES; i++, t++)
+                sblevels_add(&l, (t / 208) % 2 ? 12000 : -12000);
+            memset(&r, 0, sizeof r);
+            sblevels_finish(&l, &r);
+        }
+        check(r.beat == 0, "steady bass is no beat");
+    }
+
+    printf("\n%s\n", failures ? "FAILED" : "all checks passed");
+    return failures ? 1 : 0;
+}

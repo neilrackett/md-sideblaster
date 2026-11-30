@@ -30,7 +30,10 @@
 #define MEMP_NUM_TCP_PCB 4
 #define MEMP_NUM_TCP_SEG 16
 #define MEMP_NUM_ARP_QUEUE 2
-#define PBUF_POOL_SIZE 12
+// Wi-Fi never joins a network here (the CYW43 is Bluepad32's, and its
+// HCI has buffers of its own), so the pool only has to exist: 4 of 12
+// gives MD/SideBlaster's OPL3 about 12 KB of the RAM it took.
+#define PBUF_POOL_SIZE 4
 #define LWIP_ARP 1
 #define LWIP_ETHERNET 1
 #define LWIP_ICMP 1

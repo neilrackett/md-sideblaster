@@ -99,13 +99,40 @@ struct blaster_log {
  *
  * Two programs publish it. This one, the DMA emulator, is version 1. The
  * Multi-device's resident (target/atarist/src/userfw.s, res_api), which
- * plays an OPL2 through an STE's DMA, is version 2, and lays it out by
- * hand: keep the two in step. */
+ * plays an OPL3 through the DMA of an STE, Mega STE, TT or Falcon, is
+ * version 3, and lays it out by hand: keep the two in step.
+ *
+ * Using the OPL: adlibOpen, then adlibWrite as the music driver runs,
+ * calling adlibDelay(us) as time passes between its ticks (a 560 Hz
+ * driver: adlibDelay(1786) a tick), so the writes are played with the
+ * spacing they were made with, about 120 ms later. A driver that keeps
+ * no time can leave adlibDelay out: its writes are played a tick at a
+ * time. adlibClose when done; a program that ends without closing is
+ * closed for it. Detection works before adlibOpen: the timer registers
+ * drive adlibStatus as an AdLib's do, and its low bits read 0, as an
+ * OPL3's do. Every entry point only touches RAM, so all of them may be
+ * called from user mode or from an interrupt. */
 #define BLASTER_API_VERSION 1
 #define BLASTER_BACKEND_SW 0  /* 68000 replay through the YM */
 #define BLASTER_BACKEND_MD 1  /* the Multi-device */
 #define BLASTER_FLAG_DMA 1    /* STE DMA sound is emulated */
-#define BLASTER_FLAG_OPL2 2   /* adlib_write reaches an OPL2 */
+#define BLASTER_FLAG_OPL2 2   /* adlibWrite reaches an OPL2 */
+#define BLASTER_FLAG_OPL3 4   /* and it is an OPL3: registers $100-$1FF */
+
+/* What is being heard now, for a visualiser, updated 50 times a second
+ * while the device is open. Levels are 0-255 in 3/8 dB steps (16 to a
+ * doubling); beat is how far the bass has just jumped above its recent
+ * average; chan is each OPL channel's envelope, 0 silent to 255 full.
+ * Read seq, then what you want, then seq again: if it moved, read
+ * again. */
+struct blaster_levels {
+  uint16_t seq;
+  uint8_t level;    /* the whole mix */
+  uint8_t beat;
+  uint8_t band[4];  /* bass, low mid, high mid, treble */
+  uint8_t chan[18]; /* channels 0-8, then the OPL3's 9-17 */
+  uint8_t reserved[8];
+};
 
 struct blaster_api {
   uint32_t magic; /* BLASTER_ID */
@@ -120,7 +147,22 @@ struct blaster_api {
   long (*adlibOpen)(void); /* 0: playing. Takes the DMA until closed */
   void (*adlibClose)(void);
   void (*adlibDelay)(long us); /* the writes after this, us later */
+  /* version 3 */
+  void (*adlibOut)(long port, long val); /* $388-$38B, as on a PC */
+  long (*adlibIn)(long port);
+  const struct blaster_levels *levels;
 };
+
+/* userfw.s lays both out by hand (API_*, res_levels), and the RP writes
+ * the record (sblevel_record): these are its numbers. The API's hold for
+ * the ST's 32-bit pointers only. */
+#ifdef __m68k__
+BLASTER_ASSERT(BLASTER_OFFSETOF(struct blaster_api, adlibOpen) == 28, api_open);
+BLASTER_ASSERT(BLASTER_OFFSETOF(struct blaster_api, adlibOut) == 40, api_out);
+BLASTER_ASSERT(BLASTER_OFFSETOF(struct blaster_api, levels) == 48, api_levels);
+#endif
+BLASTER_ASSERT(BLASTER_OFFSETOF(struct blaster_levels, chan) == 8, lv_chan);
+BLASTER_ASSERT(sizeof(struct blaster_levels) == 34, lv_size);
 
 extern struct replay_state replay;
 extern struct blaster_stats blaster_stats;

@@ -249,7 +249,7 @@ Injection rides the IKBD `joyvec` path. Games/demos that read the joystick strai
 
 Phase 1 of MD/SideBlaster: `BLASTER.PRG`, a standalone AUTO-folder TSR that makes a plain 68000 ST look like it has STE DMA sound, for software that checks `_SND`. It is not part of the UF2 or the release. It sets `_SND` bit 1 (making a cookie jar on TOS 1.00 to 1.04, which have none), publishes its API as the `SBLA` cookie (`struct blaster_api` in `src/blaster.h`), and hooks `$8`. Supervisor data accesses that fault in `$FF8900-$FF8925` are emulated against a register model (`dmaregs.c`). Playback runs from Timer D at 6269 Hz through the YM's three channels (`replay.S`, `backend_sw.c`). `_MCH` is left alone. It refuses on a non-68000, when it is already installed, when `_SND` already has DMA, and when a probe read of `$FF8901` works (real hardware).
 
-- **Build and test.** `make blaster` builds `dist/BLASTER.PRG`, `DMATEST.PRG` and `SNDCLR.PRG`. `make blaster-test` runs the host tests and then the Hatari matrix (`test/run-hatari.py --matrix`): ST on TOS 1.02 (with a warm reset), 1.04 (BLASTER run twice) and EmuTOS; STE on 1.62 as the reference, and twice more with BLASTER standing aside. `make -C target/atarist/blaster/test test` is the host test and runs in CI. TOS images come from `$TOS_DIR`, else `../atarist-chorensha/tmp/tos`. `run-hatari.py --record X.wav` captures the sound of the timed tests.
+- **Build and test.** `make blaster` builds `dist/BLASTER.PRG`, `DMATEST.PRG` and `SNDCLR.PRG`, and the OPL's `SBTEST.PRG` and `SBEXIT.PRG`. `make blaster-test` runs the host tests and then the Hatari matrix (`test/run-hatari.py --matrix`): ST on TOS 1.02 (with a warm reset), 1.04 (BLASTER run twice) and EmuTOS; STE on 1.62 as the reference, and twice more with BLASTER standing aside. `make -C target/atarist/blaster/test test` is the host test and runs in CI. TOS images come from `$TOS_DIR`, else `../atarist-chorensha/tmp/tos`. `run-hatari.py --record X.wav` captures the sound of the timed tests.
 - **DMATEST is the spec.** Every test must pass on the STE reference without BLASTER, and on an ST with it. When the two disagree, Hatari's STE (`hatari/src/dmaSnd.c`) is right and the model is changed. That is how these were found:
   - the bytes between registers read `$FF` (the high bytes of the control and mode words read 0);
   - the counter reads as the frame start while stopped;
@@ -280,43 +280,53 @@ Phase 1 of MD/SideBlaster: `BLASTER.PRG`, a standalone AUTO-folder TSR that make
   - **Not supported:** GPIP7, software that does not check `_SND`, and software that probes `$FF8900` through a bus error handler of its own.
   - **Other instructions.** Anything the decoder does not do (indexed modes, `ori`/`andi`, `movem`, `-(A7)`) is logged in `blaster_log` and bombs, as on a plain ST.
   - **Speed.** The output runs 0.17% fast.
-- **Phase 2** (the Multi-device backend) has started with the OPL2; see the next section.
+- **Phase 2** (the Multi-device backend) has started with the OPL3; see the next section.
 
-## MD/SideBlaster OPL2 (`rp/src/sound.c`, `rp/src/opl/`, `userfw.s`)
+## MD/SideBlaster OPL3 (`rp/src/sound.c`, `sbstream.c`, `rp/src/opl/`, `userfw.s`)
 
-An OPL2 for ported games, played through an STE's or Mega STE's DMA. This is step 1: the whole pipeline, with the RP playing a test pattern (an A major arpeggio) while a program has the device open. Register writes from the ST, tick markers and the faked status register come next.
+An OPL3 (and so an OPL2, drums included) for ported games, played by the RP and heard through the DMA of an STE, Mega STE, TT or Falcon. Programs reach it through the `SBLA` cookie, version 3 (`struct blaster_api` in `target/atarist/blaster/src/blaster.h`, which says how to use it). Everything here is verified in EmuMD only; nothing has run on hardware yet.
 
+- **The chip** is DOSBox's dbopl, in Chocolate Doom's C translation as Omnispeak carries it (`rp/src/opl/`, GPL-2.0-or-later).
+  - It replaced emu8950, whose fast renderer had no rhythm mode and no OPL3.
+  - It renders straight at the DMA's 25,033 Hz: `Chip__Setup(&chip, SOUND_RATE)`. That halves the work of rendering at 49,716 Hz and averaging down.
+  - `GenerateBlock3` (stereo) runs while the NEW bit is set, `GenerateBlock2` (mono, copied to both sides) while it is clear.
+  - **The C translation aborted on rhythm mode.** `Channel__BlockTemplate`'s switch had `default: abort()` with no cases for `sm2Percussion`/`sm3Percussion`, which DOSBox's C++ let through; Doom never enables rhythm mode, so nobody saw it. Fixed in place, with a comment. The rest of the file is unchanged.
+  - **Its speed on the RP2040 is not known.** It is the plain per-sample renderer, not the asm-optimised one emu8950 had. If hardware shows it is too slow: the inner loops into RAM, a higher clock (`SIDEBLASTER-MILESTONES.md`), or emu8950 back for OPL2-only programs.
+  - Its tables and chip cost about 14 KB of RAM. `PBUF_POOL_SIZE` dropped from 12 to 4 (`rp/src/lwipopts.h`) to make room, because lwIP's pool is never used here. `.bss` ends at `0x2002b408`.
 - **The pipeline.**
-  - Core 1 runs emu8950 at its own 49,716 Hz and averages it down to 25,033 Hz, 8-bit mono.
-  - It writes the samples into an 8 KB ring in the cartridge window. The header is at `$FA2400` and the ring at `$FA2800`; `rp/src/include/sound.h` is mirrored by hand in `userfw.s`.
-  - It stays `LEAD_BYTES` ahead of the read offset the ST reports.
-  - Each hook tick, the resident copies what the DMA has played since the last tick from the ring into a 2 KB RAM buffer, which the DMA loops over at `$82` (mono, 25,033 Hz). It then reports how far it has read, in an `APP_SB_STREAM` (`$5852`) frame.
-  - So the ST's clock paces the RP, and the two can't drift apart. Latency is about 120 ms (2 KB of buffer plus 1 KB of lead).
-- **Core 1** is otherwise unused: Bluepad32 and the cartridge commands stay on core 0. `sound_start()` launches it in `exitToGemDesktop()`.
-  - It starts **after the settings save**, because `settings.c` writes flash without pausing the other core.
-  - It starts **before the `CMD_START` bursts**, so core 1 is already reading ROM3 when the installer runs.
-  - It calls `flash_safe_execute_core_init()`, so BTstack's pairing-key writes (through `flash_safe_execute`) can pause it. Without that they would assert.
-  - It reads the ROM3 ring itself, with a second, independent position (`commemul_pollFrom`), and a small parser of its own: `tprotocol_parse` keeps global state and belongs to core 0.
-  - `chandler_ignore($5852, $585F)` keeps those frames out of core 0's single pending slot, where a stream of them would crowd out the rumble frames.
-- **The window swaps the bytes of each word**, so the RP writes sample pairs as 16-bit words, `first << 8 | second`.
-- **The resident.**
-  - It sets the OPL2 up only when core 1's magic (`SB`) is in the header and `_SND` has bit 1. It then Mallocs the DMA buffer after its own block and publishes `SBLA`.
-  - `SBLA` is the same cookie the DMA emulator uses, at **version 2**, with backend 1. Its struct is laid out by hand in `res_api`, so keep it in step with `struct blaster_api` in `blaster.h`.
-  - The API functions only set flags in RAM, so a port may call them from user mode. The hook does all the I/O: the DMA registers and the ROM3 frames.
-  - The hook is therefore the only sender, so frames can never interleave. Keep it that way: register writes will be queued in RAM and sent from the hook too.
-  - The DMA is used only while a program has the device open, so STE games that use DMA themselves are unaffected.
-- **`install_cookie`** replaced `install_xpad_cookie`. That routine treated the jar's terminator as a count of free pairs and decremented it, but Atari defines it as the jar's total size, so it could write past the end of a jar with one pair to spare. It now counts.
-- **emu8950** is md-doom's copy of rp2040-doom's, with md-doom's flags in both `CMakeLists.txt` and `mdfw.ini`.
-  - Every file that includes `emu8950.h` needs `USE_EMU8950_OPL=1`, without which `emu8950.c` compiles to nothing, and `-fms-extensions`.
-  - The device build also links `hardware_interp` and `pico_flash`.
-  - **The optimised renderer has no rhythm mode** (`EMU8950_NO_PERCUSSION_MODE`, which upstream asserts), so `$BD`'s drums are silent.
-  - EmuMD runs the renderer's C inner loops, not `slot_render_pico.S`, so only hardware tests the assembly.
-  - It costs about 2.5 KB of `.data`, 1.5 KB of `.bss` and 2 KB of heap. `.bss` now ends at `0x20029a90`.
+  - Core 1 writes 8-bit stereo into a 16 KB ring in the cartridge window: a word a frame, `left << 8 | right`, because the window swaps the bytes of each word. The header is at `$FA2400`, the level records at `$FA2500`, the ring at `$FA2800`.
+  - `rp/src/include/sound.h` is the layout, mirrored by hand in `userfw.s` (`SB_*`).
+  - Core 1 keeps `SOUND_LEAD_BYTES` rendered ahead of the read offset the ST reports. The resident copies what the DMA has played into a 4 KB RAM buffer, which loops at mode `$02`: stereo, 25,033 Hz. So the ST's clock paces the RP, and the two can't drift.
+  - A loud mix squashes through a soft knee in `to8` rather than clipping.
+- **Timing of writes (`sbstream.h`).**
+  - A program calls `adlibWrite` as its driver runs, and `adlibDelay(us)` as time passes between its ticks. The resident queues both in RAM: a 4 KB word queue after the DMA buffer, with bank and delay markers.
+  - Once a hook tick, `sb_send` sends the queue as an `APP_SB_STREAM` frame. The frame carries the read offset, the offset being heard, and the program's stream time now and at the frame's first event.
+  - The RP places "now" `SOUND_LATENCY` frames (about 143 ms) after what is being heard. It smooths the offset, so a program tick either side of a hook tick doesn't reach the music. It follows the DMA's clock, so there's no drift. A program that never delays has its writes played a latency after the tick that sent them.
+  - Writes are applied at their exact frame: rendering stops at the next event, in steps of at most 64 frames.
+  - **The latency's slack (768 frames) is measured, not guessed.** With 256 frames of slack, a VBL-driven player beating against the ETV hook (with `_hz_200` in 5 ms steps) had writes up to 256 frames late. `SOUND_HDR_LATE` and `SOUND_HDR_WORST` count them.
+- **Detection and the API.**
+  - `adlibStatus` and `adlibIn` fake the timers from register 4. A started, unmasked timer's flag is set at once, which is all AdLib detection looks for, and the low bits read 0, as an OPL3's do.
+  - Timer registers 2-4 never reach the RP. `adlibOut` and `adlibIn` take PC port numbers (`$388`-`$38B`; only the low two bits count).
+  - Every entry point only touches RAM, so user mode or an interrupt can call it. Writes made while the device is closed are dropped, but they still drive the status, so detection works before `adlibOpen`.
+- **Levels for visualisers.**
+  - Every 512-frame block (20 ms), core 1 writes a record: the whole mix, a beat (the bass's jump over its recent average), four bands from one-pole filters, and the 18 channels' carrier envelopes.
+  - The resident copies the record for the block being heard into RAM each tick (`res_levels`, pointed at by `SBLA`'s `levels`), so a picture keeps time with the sound despite the latency.
+  - Levels are 0-255 in 3/8 dB steps.
+- **A program that ends without closing** is closed by the hook. The first tick after `adlibOpen` notes the running process's parent, and when that parent runs again, the opener is gone. A program that stays resident to play from interrupts would be closed too.
+- **Core 1** otherwise works as step 1 had it:
+  - it starts after the settings save and before the `CMD_START` bursts;
+  - `flash_safe_execute_core_init()` is called;
+  - it has its own ROM3 reader (`commemul_pollFrom`) and parser;
+  - `chandler_ignore($5852, $585F)` keeps the frames from core 0.
+- **Core 1's lessons.**
+  - **The idle check must be signed and taken after the poll.** `t0 - lastFrameUs`, with `t0` read before the poll and `lastFrameUs` stamped during it, wrapped to an age of hours on every big frame. The stream then closed and reset the chip mid-song. On hardware the microsecond clock moves during almost every poll.
+  - **The parser drops a size no frame can have.** A lost ROM3 sample can put a payload word in the size field; read on for 32K words and it swallows every frame meanwhile.
+  - `SOUND_HDR_BAD` counts our frames that failed their checksum. `SOUND_HDR_OPENS` counts sessions: more than one per program run means the stream dropped.
 - **Testing.**
-  - `SBTEST.PRG` (`target/atarist/blaster/test/sbtest.c`, built by `make blaster`) opens the device for ten seconds. It prints core 1's load from the header each second, then `SBTEST-DONE`.
-  - In EmuMD, run it from a floppy's AUTO folder, with `make emu`'s pads so the terminal exits by itself, and add `--record X.avi`. The sound should be 440, 554, 659 and 880 Hz at 250 ms a note.
-  - EmuMD has no `commemul_pollFrom`: `emu/sound_shim.c` builds it on `mdfw_rom3_peek`, as md-doom's glue does.
-  - EmuMD runs core 1 as a host thread, so its load figures mean nothing. Measure on hardware.
+  - `make -C rp/test test` includes `sbstream_test.c`: the timing (560 Hz ticks through a 50 Hz hook, no-delay programs, reordering, overflow) and the levels.
+  - `make emu-sbtest` (`emu/sbtest.sh`) runs `SBEXIT.PRG` then `SBTEST.PRG` from AUTO in EmuMD's STE, records the sound, and `emu/sbtest.py` checks it. It covers detection, the levels and exit-without-close, then pitch, OPL2 mono, OPL3 stereo separation, and every step's timing to within 25 ms of where `adlibDelay` put it.
+  - **Don't trust timing from a fast-forwarded EmuMD.** `mdfw run --headless` turns fast-forward on. Core 1 is a free host thread that falls behind emulated time, so writes go late, and ROM3 samples can be lost from EmuMD's 4096-entry history. Add `-- --fast-forward off` for real time. `emu/sbtest.sh` is short enough not to mind.
+  - Hatari turns the DMA's start into 30 ms of DC on its output; `sbtest.py` looks past it.
 
 ## Troubleshooting
 

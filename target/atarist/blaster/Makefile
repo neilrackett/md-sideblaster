@@ -38,7 +38,8 @@ TEST_SRC    = $(TEST)/dmatest.c $(TEST)/dmatest_s.S
 TEST_DEP    = $(TEST_SRC) $(SRC)/blaster.h
 
 .PHONY: all clean
-all: $(DIST)/BLASTER.PRG $(DIST)/DMATEST.PRG $(DIST)/SNDCLR.PRG $(DIST)/SBTEST.PRG
+all: $(DIST)/BLASTER.PRG $(DIST)/DMATEST.PRG $(DIST)/SNDCLR.PRG $(DIST)/SBTEST.PRG \
+     $(DIST)/SBEXIT.PRG
 
 $(DIST)/BLASTER.PRG: $(TSR_DEP) | $(DIST)
 	$(CC) $(CFLAGS) $(CMINIPRE) $(TSR_SRC) $(CMINIPOST) -o $@
@@ -50,9 +51,12 @@ $(DIST)/DMATEST.PRG: $(TEST_DEP) | $(DIST)
 $(DIST)/SNDCLR.PRG: $(TEST)/sndclr.c | $(DIST)
 	$(CC) $(CFLAGS) $(CMINIPRE) $(TEST)/sndclr.c $(CMINIPOST) -o $@
 
-# The Multi-device's OPL2: open it for ten seconds and report the RP's load
+# The Multi-device's OPL3, from the ST (emu/sbtest.sh plays them in EmuMD)
 $(DIST)/SBTEST.PRG: $(TEST)/sbtest.c $(SRC)/blaster.h | $(DIST)
 	$(CC) $(CFLAGS) $(CMINIPRE) $(TEST)/sbtest.c $(CMINIPOST) -o $@
+
+$(DIST)/SBEXIT.PRG: $(TEST)/sbexit.c $(SRC)/blaster.h | $(DIST)
+	$(CC) $(CFLAGS) $(CMINIPRE) $(TEST)/sbexit.c $(CMINIPOST) -o $@
 
 $(DIST):
 	mkdir -p $(DIST)

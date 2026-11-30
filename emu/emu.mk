@@ -19,3 +19,10 @@ emu:
 .PHONY: emu-test
 emu-test:
 	MDFW=$(EMUMD)/tools/mdfw emu/test.sh
+
+## MD/SideBlaster's OPL3 from the ST, headless: detection, timed writes,
+## stereo, drums, levels, a program ending without closing; the sound
+## recorded and checked (emu/sbtest.sh, emu/sbtest.py).
+.PHONY: emu-sbtest
+emu-sbtest:
+	MDFW=$(EMUMD)/tools/mdfw emu/sbtest.sh
