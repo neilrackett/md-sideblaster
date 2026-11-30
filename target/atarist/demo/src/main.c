@@ -305,7 +305,7 @@ static void prepare(int k) {
     for (c = 0; c < 20; c++)
       *(uint16_t *)(s + y * 160 + c * 8 + 6) = haloTab[y * 20 + c];
   text(s, 4, 3, "MD/SideBlaster presents  O R B");
-  text(s, 188, 1, "an OPL3 on the Multi-device's RP2040");
+  text(s, 188, 7, "an OPL3 in your SidecarT");
 }
 
 /* ---- the machine ------------------------------------------------------ */
