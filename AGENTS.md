@@ -328,6 +328,38 @@ An OPL3 (and so an OPL2, drums included) for ported games, played by the RP and 
   - **Don't trust timing from a fast-forwarded EmuMD.** `mdfw run --headless` turns fast-forward on. Core 1 is a free host thread that falls behind emulated time, so writes go late, and ROM3 samples can be lost from EmuMD's 4096-entry history. Add `-- --fast-forward off` for real time. `emu/sbtest.sh` is short enough not to mind.
   - Hatari turns the DMA's start into 30 ms of DC on its output; `sbtest.py` looks past it.
 
+## Orb, an OPL3 demo (`target/atarist/demo/`)
+
+`ORB.PRG`: an original trance track played through `SBLA`, and a sphere of dots that moves to it, in ST low resolution. `make demo` builds it, after generating the music (`tools/compose.py` → `src/song.h`) and the sphere's tables (`tools/tables.py` → `src/tables.h`) on the host. Both generated headers are kept, so the cross-build needs no Python. Not part of the UF2.
+
+- **The music** is 64 bars at 125 BPM in A minor (Am F C G), arranged as intro, build, drop, breakdown, second drop and outro.
+  - It's written as notes in `compose.py`, which turns each bar into a register stream; identical bars are stored once.
+  - It uses OPL3 rhythm mode for the drums, with a pitch-swept kick. The chords are detuned left and right, the lead has a ping-pong echo and the arpeggio is stereo.
+  - `player.c` plays it from the VBL. Each tick, `_hz_200`'s elapsed time is fed through, with `adlibDelay` between writes, so sub-tick timing survives.
+  - `tools/songwav.c` renders it on the host through the same dbopl, rate and scaling, to check the level. It doesn't clip.
+- **The picture.**
+  - Planes 0-2 hold the dots and the text (colour 7, on lines the dots never reach). Plane 3 holds a dithered glow.
+  - Timer B changes colours 0 and 8 every four lines for the gradients. The VBL flips screens, sets the palette and ticks the music. Three screens rotate.
+- **The sphere** is 16 rings of 36 points, with 64 grains of dust around it.
+  - Spinning about its axis only renumbers points along their ring, so `tables.py` stores 8 substeps of every ring, tilted and in perspective, and a frame picks one.
+  - Three surface waves, fixed to the body, come from table look-ups (no multiplies). A wave's amplitude and phase change each frame by copying a row.
+  - A point costs about 180 cycles (`draw.S`).
+- **What moves it:** the `SBLA` levels, mapped through ranges measured from this music (`ORBLV.PRG`, built with `-DLEVELS`, prints them).
+  - The bass drives the radius and the big waves, the mids the middle wave, and the treble the ripples and the dust.
+  - The beat drives the flash, and the channel envelopes drive the 18 meters.
+- **Speed in EmuMD:** about 26 frames a second on an 8 MHz STE (two VBLs a frame), and 33 on a Mega STE (two frames in three VBLs).
+  - On a Mega STE, Orb sets 16 MHz and the cache (`$FFFF8E21` = 3) and puts it back on exit. TOS left it at 8 MHz, as fast as an STE.
+  - It also runs on a TT under TOS 3.06, where SBTEST passes too.
+  - All per-frame arithmetic is in tables built at start-up. libgcc's 32-bit divides were costing an eighth of the machine.
+  - The next frame starts as soon as its screen has left the display (`vbl_flipped`).
+- **Lessons.**
+  - Assembly called from C must keep d2-d7/a2-a6: `erase_points` and `copy_wave` both clobbered a2 at first, and main's pointers went with them.
+  - User mode can't read system variables: the VBL copies `_hz_200` into `lastHz` for main.
+  - An MFP interrupt held off by the resident's hook (a big frame sent inside Timer C) can lose a Timer B band, so nothing that has to stay put lives in a raster colour.
+- **Profiling:** Hatari's profiler on a running EmuMD.
+  1. `--parse` a file holding `b ($4ba).l > N :once :trace :file start.ini`, where `start.ini` turns `profile on` and sets a later breakpoint whose file runs `profile cycles 80`. Breakpoints need `:trace`, or Hatari waits at its debugger prompt, and absolute paths.
+  2. `dist/ORB.map` maps the addresses: a runtime address is the text start plus (map − `$E4`).
+
 ## Troubleshooting
 
 | Symptom | Fix / cause |

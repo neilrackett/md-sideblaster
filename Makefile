@@ -37,6 +37,14 @@ include emu/emu.mk
 blaster:
 	ST_WORKING_FOLDER=$(CURDIR) stcmd make -C target/atarist/blaster
 
+## Orb, MD/SideBlaster's OPL3 demo: the music and the sphere's tables are
+## generated on the host, then the program is built like BLASTER.PRG.
+.PHONY: demo
+demo:
+	python3 target/atarist/demo/tools/compose.py target/atarist/demo/src/song.h
+	python3 target/atarist/demo/tools/tables.py target/atarist/demo/src/tables.h
+	ST_WORKING_FOLDER=$(CURDIR) stcmd make -C target/atarist/demo
+
 ## Test it: host tests, then DMATEST under Hatari on ST and STE
 .PHONY: blaster-test
 blaster-test: blaster
