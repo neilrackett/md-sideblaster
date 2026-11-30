@@ -261,10 +261,10 @@ static bool helpToggleValid = false;
 
 // Auto-exit countdown: once a controller connects, the terminal counts down for
 // SIDEPAD_AUTOEXIT_SECONDS then exits to the desktop as if ESC was pressed. Any
-// key cancels the running countdown for the rest of the session
-// (autoExitCancelled is sticky, so a later disconnect/reconnect does not
-// restart it). A disconnect alone just stops the current run; reconnecting
-// restarts it unless it was key-cancelled.
+// key cancels it for the rest of the session, whether it is running or has
+// yet to start (autoExitCancelled is sticky, so a later connect or reconnect
+// does not start it). A disconnect alone just stops the current run;
+// reconnecting restarts it unless it was key-cancelled.
 #define SIDEPAD_AUTOEXIT_SECONDS 10
 static bool autoExitActive = false;
 static bool autoExitCancelled = false;
@@ -1048,14 +1048,36 @@ static void sidepadInputCb(TransmissionProtocol *protocol,
   if (protocol == NULL) {
     return;
   }
-  // Any key cancels a running auto-exit countdown, and keeps it cancelled for
-  // the rest of the session. Only mark cancelled when one was actually running,
-  // so keys pressed before the first connect (e.g. [R] to reset) don't suppress
-  // the first countdown. Keys with actions (p/m/x/esc) still perform them
-  // below. Only the terminal's own commands are keys: the Xpad ones come from
-  // the resident hook, once the terminal has gone.
-  if (autoExitActive && ((protocol->command_id == APP_TERMINAL_START) ||
-                         (protocol->command_id == APP_TERMINAL_KEYSTROKE))) {
+  // A key the ST sent again is still one keypress. send_sync resends a
+  // command that has not been answered when its timeout runs out, and that
+  // timeout is a loop count: about a third of a second on an 8 MHz ST, but
+  // little more than this loop's 50 ms sleep on a TT's 68030. The answer is
+  // only written once the callbacks return, and M, J, X and H redraw the
+  // whole screen first, so a TT's resend arrived during the redraw, was read
+  // as a new command on the next pass, and toggled the setting straight back.
+  // A resend carries the token of the original, because the token is the
+  // seed the answer changes; a new keypress never does. Only the terminal's
+  // own commands have one: the resident hook's Xpad commands send zero.
+  if ((protocol->command_id == APP_TERMINAL_START) ||
+      (protocol->command_id == APP_TERMINAL_KEYSTROKE)) {
+    static uint32_t lastKeyToken = 0;
+    uint32_t keyToken = TPROTO_GET_RANDOM_TOKEN(protocol->payload);
+    if (keyToken == lastKeyToken) {
+      DPRINTF("Key resent by the ST (token 0x%08lX); ignored\n",
+              (unsigned long)keyToken);
+      return;
+    }
+    lastKeyToken = keyToken;
+  }
+  // Any key cancels the auto-exit countdown, and keeps it cancelled for the
+  // rest of the session. That includes a key pressed before a pad has
+  // connected: someone changing settings is using the terminal, and should
+  // not be thrown out of it when their pad joins. Keys with actions
+  // (r/m/j/x/h/esc) still perform them below. Only the terminal's own
+  // commands are keys: the Xpad ones come from the resident hook, once the
+  // terminal has gone.
+  if ((protocol->command_id == APP_TERMINAL_START) ||
+      (protocol->command_id == APP_TERMINAL_KEYSTROKE)) {
     autoExitActive = false;
     autoExitCancelled = true;
   }
