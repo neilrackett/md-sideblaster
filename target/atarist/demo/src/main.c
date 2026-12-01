@@ -346,8 +346,8 @@ static void prepare(int k) {
   for (y = 0; y < LINES; y++)
     for (c = 0; c < 20; c++)
       *(uint16_t *)(s + y * 160 + c * 8 + 6) = haloTab[y * 20 + c];
-  text(s, 4, 3, "MD/SideBlaster presents  O R B");
-  text(s, 188, 7, "an OPL3 in your SidecarT");
+  text(s, 4, 5, "MD/SideBlaster presents  O R B");
+  text(s, 188, 8, "an OPL3 in your SidecarT");
 }
 
 /* A TT page's text, in 8x16 on its own lines: colour 7 in planes 0-2. */
@@ -403,8 +403,8 @@ static void ttBackground(void) {
     }
   }
   for (k = 0; k < SCREENS; k++) {
-    ttText(pages[k], 8, 3, "MD/SideBlaster presents  O R B");
-    ttText(pages[k], 456, 7, "an OPL3 in your SidecarT");
+    ttText(pages[k], 8, 5, "MD/SideBlaster presents  O R B");
+    ttText(pages[k], 456, 8, "an OPL3 in your SidecarT");
   }
 }
 
