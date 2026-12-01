@@ -435,15 +435,14 @@ static void renderControllerScreen(const controller_state_t *state,
     memcpy(currentLines[PAD_LIST_ROW] + LEFT_MARGIN, status, statusLen);
   }
 
-  // How many are connected, set into the top right of the title rule
-  // (--MD/SideBlaster-----Connected:2--), ending where the version does on the
-  // bottom rule. Part of the grid, so the diff redraws it when it changes.
+  // Where to find out more, set into the top right of the title rule
+  // (--MD/SideBlaster-----neilrackett.com/atarist--), ending where the version
+  // does on the bottom rule.
   {
-    char count[16];
-    int n = snprintf(count, sizeof(count), "Connected:%d", connectedCount);
-    size_t countLen = (n < 0) ? 0 : (size_t)n;
-    if (countLen < RULE_TEXT_END - titleLead - titleLen) {
-      memcpy(currentLines[0] + RULE_TEXT_END - countLen, count, countLen);
+    static const char web[] = "neilrackett.com/atarist";
+    size_t webLen = sizeof(web) - 1;
+    if (webLen < RULE_TEXT_END - titleLead - titleLen) {
+      memcpy(currentLines[0] + RULE_TEXT_END - webLen, web, webLen);
     }
   }
 
@@ -656,6 +655,26 @@ static void renderControllerScreen(const controller_state_t *state,
               "q"
               "pad:%s",
               etvMode ? "ETV" : "VBL", xpadMode ? "on" : "off");
+  }
+
+  // And under the version, ending where it does, how many pads are
+  // connected and the sound it brings. Outside the grid, as the footer is,
+  // so it is written again whenever the count changes, not only on a full
+  // refresh. The count is one digit, so its width never changes.
+  {
+    static int shownCount = -1;
+    if (forceFullRefresh || connectedCount != shownCount) {
+      char tail[32];
+      int n = snprintf(tail, sizeof(tail), "Controllers:%d  OPL3:ready",
+                       connectedCount);
+      size_t tailLen = (n < 0) ? 0 : (size_t)n;
+      appendFmt(updates, sizeof(updates), &offset,
+                "\x1B"
+                "Y%c%c%s",
+                (char)(TERM_POS_Y + (UI_ROW_COUNT - 1)),
+                (char)(TERM_POS_X + RULE_TEXT_END - tailLen), tail);
+      shownCount = connectedCount;
+    }
   }
 
   // Park the cursor block in the empty bottom-right cell so it doesn't sit on
