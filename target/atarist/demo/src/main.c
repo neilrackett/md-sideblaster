@@ -22,6 +22,14 @@
  * from Timer B: the background's gradient and the glow's. Three screens
  * take turns, so the one being drawn is never on display.
  *
+ * On a TT, as STDL's responsive screens do it, the same program asks for
+ * more: TT Low's 256 colours, each of 240 rows shown on two of its 480
+ * lines, so pixels are square. The dots are drawn as on an ST, into a
+ * shadow laid out as an ST's screen, and tt_copy puts its three planes
+ * onto the page; planes 3-7 hold a background of 32 levels, the glow and
+ * the gradient drawn once, smooth, with no raster. The palette is 32
+ * background colours times the 7 dots'.
+ *
  * Built with -DLEVELS it only plays the music and prints the levels
  * twice a second, for tuning what drives the picture.
  */
@@ -59,6 +67,24 @@
 /* A Mega STE's speed: bit 1 16 MHz, bit 0 its cache */
 #define MSTE_SPEED (*(volatile uint8_t *)0xFFFF8E21UL)
 #define MCH_MEGASTE 0x00010010UL
+#define MCH_TT 0x00020000UL
+
+/* TT Low: 320x480, 8 planes. A row of Orb's is two of its lines. */
+#define TT_REZ 7
+#define TT_LINE 320
+#define TT_LINES 480
+#define TT_PAGE ((long)TT_LINE * TT_LINES)
+#define TT_ROWS 240
+#define TT_PALETTE ((volatile uint16_t *)0xFFFF8400UL)
+#define SH_MARGIN 8 /* the shadow's rows above and below */
+#define SH_BYTES ((TT_ROWS + 2 * SH_MARGIN) * 160L)
+/* What the dots, the dust and the meters can reach, which tt_copy puts
+ * on the page: rows 16-223, x 48-287. The text is outside it. */
+#define TT_COPY_TOP 16
+#define TT_COPY_ROWS 208
+#define TT_COPY_GROUP 3
+#define TT_COPY_GROUPS 15
+#define TT_BG_LEVELS 32
 
 struct drawArgs {
   uint8_t *screen;
@@ -78,6 +104,7 @@ struct drawArgs {
 extern uint16_t *draw_frame(const struct drawArgs *a);
 extern void erase_points(uint8_t *screen, uint16_t *from, uint16_t *to);
 extern void copy_wave(int16_t *to, const int16_t *from);
+extern void tt_copy(const uint8_t *from, uint8_t *to, long rows, long groups);
 extern void vbl_handler(void);
 extern void timerb_handler(void);
 extern void *vbl_old;
@@ -87,6 +114,8 @@ extern volatile uint32_t vbl_flipped;
 extern uint16_t *vbl_bands;
 extern uint16_t vbl_palette[16];
 extern uint16_t vbl_ste;
+extern uint16_t vbl_tt;
+extern uint16_t *vbl_ttpal;
 
 static const struct blaster_api *api;
 static uint32_t sbla, mch;
@@ -217,6 +246,12 @@ static int16_t waves[3 * 256];
 static uint8_t *display(int k) { return bufs[k] + MARGIN * 160; }
 static uint8_t *centre(int k) { return display(k) + (LINES / 2) * 160; }
 
+static int tt;                    /* a TT, in TT Low */
+static uint8_t *pages[SCREENS];   /* its pages, in ST RAM */
+static uint8_t *shadow;           /* row 0 of the dots' ST-layout shadow */
+static uint16_t ttPal[256];       /* the frame's colours, for the VBL */
+static uint16_t oldTtPalette[256];
+
 /* An STE colour from 0-15 components: the low bit of each is the
  * STE's extra one, kept above the ST's three. */
 #define STE4(v) (((v) >> 1) | (((v)&1) << 3))
@@ -232,16 +267,19 @@ static const uint8_t dotRgb[8][3] = {
 /* The tables the 68000 would otherwise multiply for, at start-up. */
 static void buildTables(void) {
   int r, u, l, i;
+  /* a low-res ST pixel is 1.2 times as tall as it is wide; a TT's row,
+   * two TT Low lines, is square */
+  long yMul = tt ? 1049 : 874;
 
   /* scale: for radius r and direction u, dx * 4 and dy * 160, at
    * ((r << 8 | u) * 4) from the middle, as draw.S indexes it. Fixed
    * point, so the 68000's MULS does it: 1049/65536 is 1.6/100, and
-   * 874/65536 that over 1.2. */
+   * 874/65536 that over 1.2. On a TT, the shadow has the ST's layout. */
   for (r = 0; r < 64; r++) {
     for (u = 0; u < 256; u++) {
       int16_t vr = (int16_t)((int8_t)u * r);
       long px = ((long)vr * 1049 + 32768) >> 16;
-      long py = ((long)vr * 874 + 32768) >> 16;
+      long py = ((long)vr * yMul + 32768) >> 16;
       if (px > 127) px = 127; /* the x table's reach */
       if (px < -128) px = -128;
       uint16_t at = (uint16_t)(((r << 8) | u) * 4);
@@ -267,8 +305,8 @@ static void buildTables(void) {
 
 /* Draw str into plane 3 at line y, column col (8 pixels each), from the
  * system font's 8x8. */
-static const uint8_t *fontData;
-static uint16_t fontWidth, fontFirst;
+static const uint8_t *fontData, *font16Data;
+static uint16_t fontWidth, fontFirst, font16Width, font16First;
 
 static void findFont(void) {
   void **fonts;
@@ -277,10 +315,14 @@ static void findFont(void) {
                    : "=g"(fonts)
                    :
                    : "d0", "d1", "d2", "a0", "a1", "a2", "cc", "memory");
-  hdr = (const uint8_t *)fonts[1];
+  hdr = (const uint8_t *)fonts[1]; /* 8x8 */
   fontFirst = *(const uint16_t *)(hdr + 36);
   fontData = *(const uint8_t *const *)(hdr + 76);
   fontWidth = *(const uint16_t *)(hdr + 80);
+  hdr = (const uint8_t *)fonts[2]; /* 8x16, for TT Low's 480 lines */
+  font16First = *(const uint16_t *)(hdr + 36);
+  font16Data = *(const uint8_t *const *)(hdr + 76);
+  font16Width = *(const uint16_t *)(hdr + 80);
 }
 
 /* In colour 7, planes 0-2: lines the dots and dust never reach, so
@@ -308,6 +350,64 @@ static void prepare(int k) {
   text(s, 188, 7, "an OPL3 in your SidecarT");
 }
 
+/* A TT page's text, in 8x16 on its own lines: colour 7 in planes 0-2. */
+static void ttText(uint8_t *page, int line, int col, const char *s) {
+  for (; *s; s++, col++) {
+    uint8_t *at = page + (long)line * TT_LINE + (col >> 1) * 16 + (col & 1);
+    int c = (uint8_t)*s - font16First, row;
+    for (row = 0; row < 16; row++) {
+      uint8_t bits = font16Data[row * font16Width + c];
+      at[row * TT_LINE] = at[row * TT_LINE + 2] = at[row * TT_LINE + 4] = bits;
+    }
+  }
+}
+
+/* A TT page's background, in planes 3-7: the glow, eased in from 124
+ * pixels to 40, over a gradient that is darkest at the top and bottom,
+ * 32 levels with an ordered dither between them so there are no bands.
+ * Worked out a row at a time, and laid on every page. */
+static void ttBackground(void) {
+  static const uint8_t bayer[4][4] = {
+      {0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+  static uint8_t glowOfR2[124 * 124]; /* quarter levels, by distance^2 */
+  uint16_t words[20][5];
+  int r, line, x, k;
+  long d2;
+
+  /* by whole pixels of radius, but eased in 1/256ths, so the glow has
+   * no rings */
+  for (r = 0, d2 = 0; r < 124; r++) {
+    long t = (124L - r) * 256 / 84;
+    if (t > 256) t = 256;
+    for (; d2 < (long)(r + 1) * (r + 1) && d2 < 124L * 124; d2++)
+      glowOfR2[d2] = (uint8_t)(96L * t * t / 65536); /* 24 levels */
+  }
+  for (line = 0; line < TT_LINES; line++) {
+    int y = line >> 1, dy = y - TT_ROWS / 2;
+    int edge = y < TT_ROWS / 2 ? y : TT_ROWS - 1 - y;
+    int grad16 = edge * 7 * 16 / (TT_ROWS / 2);
+    memset(words, 0, sizeof words);
+    for (x = 0; x < 320; x++) {
+      int dx = x - 160, b, p;
+      long dd = (long)dx * dx + (long)dy * dy;
+      int v16 = grad16 + (dd < 124L * 124 ? glowOfR2[dd] * 4 : 0);
+      b = (v16 + bayer[line & 3][x & 3]) >> 4;
+      if (b > TT_BG_LEVELS - 1) b = TT_BG_LEVELS - 1;
+      for (p = 0; p < 5; p++)
+        if (b & (1 << p)) words[x >> 4][p] |= (uint16_t)(0x8000u >> (x & 15));
+    }
+    for (k = 0; k < SCREENS; k++) {
+      uint16_t *at = (uint16_t *)(pages[k] + (long)line * TT_LINE);
+      for (x = 0; x < 20; x++)
+        for (r = 0; r < 5; r++) at[x * 8 + 3 + r] = words[x][r];
+    }
+  }
+  for (k = 0; k < SCREENS; k++) {
+    ttText(pages[k], 8, 3, "MD/SideBlaster presents  O R B");
+    ttText(pages[k], 456, 7, "an OPL3 in your SidecarT");
+  }
+}
+
 /* ---- the machine ------------------------------------------------------ */
 
 static uint16_t oldPalette[16];
@@ -321,6 +421,17 @@ static long install(void) {
 
   for (i = 0; i < 16; i++) oldPalette[i] = PALETTE[i];
   vbl_ste = mch >= 0x10000UL; /* STE, Mega STE, TT, Falcon */
+  if (tt) {
+    /* no raster: the TT's background is in its pixels */
+    for (i = 0; i < 256; i++) oldTtPalette[i] = TT_PALETTE[i];
+    vbl_ttpal = ttPal;
+    vbl_tt = 1;
+    vbl_old = VEC_VBL;
+    VEC_VBL = (void *)vbl_handler;
+    lastHz = HZ200;
+    playing = 1;
+    return 0;
+  }
   oldIera = MFP(MFP_IERA);
   oldImra = MFP(MFP_IMRA);
   oldTbcr = MFP(MFP_TBCR);
@@ -346,6 +457,10 @@ static long uninstall(void) {
 
   playing = 0;
   VEC_VBL = vbl_old;
+  if (tt) {
+    for (i = 0; i < 256; i++) TT_PALETTE[i] = oldTtPalette[i];
+    return 0;
+  }
   MFP(MFP_TBCR) = 0;
   VEC_TIMERB = oldTimerB;
   MFP(MFP_TBDR) = oldTbdr;
@@ -371,6 +486,10 @@ static long uninstall(void) {
 static uint8_t mapLevel[256], mapBass[256], mapMid[256], mapTreble[256];
 static uint16_t flashPal[FLASHES][16];
 static uint16_t glowBands[GLOWS][BANDS * 2];
+/* a TT's: plain 4-bit RGB, the dots' by flash and the background's by
+ * level and glow */
+static uint16_t ttDots[FLASHES][8];
+static uint16_t ttGround[GLOWS][TT_BG_LEVELS];
 
 struct grain {
   uint16_t r;       /* radius << 8, as draw.S takes it */
@@ -406,6 +525,16 @@ static void buildFrameTables(void) {
       gr += (15 - gr) * f / 48;
       bl += (15 - bl) * f / 48;
       flashPal[f][b] = flashPal[f][b + 8] = rgb(r, gr, bl);
+      ttDots[f][b] = (uint16_t)(r << 8 | gr << 4 | bl);
+    }
+  }
+  for (g = 0; g < GLOWS; g++) {
+    for (b = 0; b < TT_BG_LEVELS; b++) {
+      /* the ST's dim purple, a little brighter with the music; red and
+       * blue step at different levels, so the dither has more to mix */
+      int r = b * (3 + g / 4) / (TT_BG_LEVELS - 1);
+      int bl = b * (7 + g / 3) / (TT_BG_LEVELS - 1);
+      ttGround[g][b] = (uint16_t)((r > 15 ? 15 : r) << 8 | (bl > 15 ? 15 : bl));
     }
   }
   for (g = 0; g < GLOWS; g++) {
@@ -429,10 +558,11 @@ static void copyWave(int k, uint16_t level, uint16_t phase) {
   copy_wave(waves + k * 256, waveRows + level * 512 + phase);
 }
 
-static void meters(uint8_t *s, const uint8_t *chan) {
+/* The 18 channels' bars, their bottom on row bottom, in colour 5. */
+static void meters(uint8_t *s, const uint8_t *chan, int bottom) {
   int b, y;
 
-  for (y = 166; y < 182; y++) {
+  for (y = bottom - 15; y <= bottom; y++) {
     uint8_t *line = s + y * 160 + 5 * 8;
     for (b = 0; b < 10; b++) {
       *(uint32_t *)(line + b * 8) = 0;
@@ -442,7 +572,7 @@ static void meters(uint8_t *s, const uint8_t *chan) {
   for (b = 0; b < 18; b++) {
     int x = 88 + b * 8, h = chan[b] >> 4;
     uint16_t mask = (uint16_t)(0xF000u >> (x & 15));
-    uint8_t *at = s + 181 * 160 + (x >> 4) * 8;
+    uint8_t *at = s + bottom * 160 + (x >> 4) * 8;
     for (y = 0; y < h; y++, at -= 160) {
       *(uint16_t *)at |= mask;
       *(uint16_t *)(at + 4) |= mask; /* colour 5 */
@@ -452,31 +582,50 @@ static void meters(uint8_t *s, const uint8_t *chan) {
 
 int main(void) {
   struct drawArgs a;
-  uint8_t *mem;
+  uint8_t *mem, *ttMem = 0;
   int k = 0, i;
   uint32_t lastT, freeAfter = 0;
   uint16_t spin = 0, ph0 = 0, ph1 = 0, ph2 = 0, dustA = 0, dustB = 0;
   uint16_t flash = 0, glow = 0;
 
-  if (Getrez() == 2) {
+  if (Getrez() == 2 || Getrez() == 6) {
     say("Orb needs a colour monitor.\r\n");
     return 1;
   }
-  mem = (uint8_t *)Malloc(SCREENS * BUF_BYTES + 256 + SCALE_BYTES +
-                          (LEVELS_MAX + 1) * 512L * 2 +
+  (void)Supexec(findCookies);
+  tt = (mch >> 16) == (MCH_TT >> 16);
+  if (tt) {
+    /* the pages where the video can see them: ST RAM */
+    ttMem = (uint8_t *)Mxalloc(SCREENS * TT_PAGE + 256, 0);
+    if (!ttMem) {
+      say("Orb: not enough ST RAM for TT Low.\r\n");
+      return 1;
+    }
+  }
+  mem = (uint8_t *)Malloc((tt ? SH_BYTES : SCREENS * BUF_BYTES) + 256 +
+                          SCALE_BYTES + (LEVELS_MAX + 1) * 512L * 2 +
                           SCREENS * MAX_PLOTS * 2L);
   if (!mem) {
     say("Orb: not enough memory.\r\n");
+    if (ttMem) Mfree(ttMem);
     return 1;
   }
   if (!musicStart()) {
     Mfree(mem);
+    if (ttMem) Mfree(ttMem);
     return 1;
   }
   say("Orb: building tables...\r\n");
   {
     uint8_t *p = (uint8_t *)(((uint32_t)mem + 255) & ~255UL);
-    for (i = 0; i < SCREENS; i++, p += BUF_BYTES) bufs[i] = p;
+    if (tt) {
+      uint8_t *q = (uint8_t *)(((uint32_t)ttMem + 255) & ~255UL);
+      for (i = 0; i < SCREENS; i++, q += TT_PAGE) pages[i] = q;
+      shadow = p + SH_MARGIN * 160;
+      p += SH_BYTES;
+    } else {
+      for (i = 0; i < SCREENS; i++, p += BUF_BYTES) bufs[i] = p;
+    }
     scale = p + 32768L;
     p += SCALE_BYTES;
     waveRows = (int16_t *)p;
@@ -492,10 +641,16 @@ int main(void) {
   oldLog = Logbase();
   oldRez = Getrez();
   __asm__ volatile(".word 0xA00A" ::: "d0", "d1", "d2", "a0", "a1", "a2", "cc");
-  Setscreen(display(0), display(0), 0); /* low res, which clears it */
-  for (i = 0; i < SCREENS; i++) prepare(i);
+  if (tt) {
+    Setscreen(pages[0], pages[0], TT_REZ); /* TT Low, which clears it */
+    for (i = 0; i < SCREENS; i++) memset(pages[i], 0, TT_PAGE);
+    memset(shadow - SH_MARGIN * 160, 0, SH_BYTES);
+    ttBackground();
+  } else {
+    Setscreen(display(0), display(0), 0); /* low res, which clears it */
+    for (i = 0; i < SCREENS; i++) prepare(i);
+  }
   vbl_bands = glowBands[0]; /* before the VBL that reads it */
-  (void)Supexec(findCookies);
   (void)Supexec(install);
   lastT = lastHz; /* _hz_200 is the supervisor's: the VBL copies it */
 
@@ -537,7 +692,11 @@ int main(void) {
     else if (flash > 0) flash -= flash > 1 && dt > 4 ? 2 : 1;
     glow = (glow * 3 + (level >> 4) + 2) >> 2;
 
-    erase_points(centre(k), erase[k], eraseEnd[k]);
+    if (tt) {
+      erase_points(shadow + (TT_ROWS / 2) * 160, erase[0], eraseEnd[0]);
+    } else {
+      erase_points(centre(k), erase[k], eraseEnd[k]);
+    }
     copyWave(0, (bass * LEVELS_MAX) >> 8, (ph0 >> 6) & 255);
     copyWave(1, (mid * 22) >> 8, (ph1 >> 6) & 255);
     copyWave(2, 4 + ((treble * 10) >> 8), (ph2 >> 6) & 255);
@@ -559,14 +718,30 @@ int main(void) {
       grains[i + 1].r = (uint16_t)((grainRadius[i + 1] + extra) << 8);
       grains[i + 1].e = ringTab + (RING + ang) * 3;
     }
-    meters(display(k), chan);
-    a.screen = centre(k);
-    a.erase = erase[k];
-    eraseEnd[k] = draw_frame(&a);
+    if (tt) {
+      /* into the shadow, then onto the page, and 256 colours */
+      int b, d;
+      meters(shadow, chan, TT_ROWS - 19);
+      a.screen = shadow + (TT_ROWS / 2) * 160;
+      a.erase = erase[0];
+      eraseEnd[0] = draw_frame(&a);
+      tt_copy(shadow + TT_COPY_TOP * 160 + TT_COPY_GROUP * 8,
+              pages[k] + TT_COPY_TOP * 2L * TT_LINE + TT_COPY_GROUP * 16,
+              TT_COPY_ROWS, TT_COPY_GROUPS);
+      for (b = 0; b < TT_BG_LEVELS; b++) {
+        ttPal[b * 8] = ttGround[glow < GLOWS ? glow : GLOWS - 1][b];
+        for (d = 1; d < 8; d++) ttPal[b * 8 + d] = ttDots[flash][d];
+      }
+    } else {
+      meters(display(k), chan, 181);
+      a.screen = centre(k);
+      a.erase = erase[k];
+      eraseEnd[k] = draw_frame(&a);
 
-    /* the palette: dots brightened by a beat, the glow by the level */
-    for (i = 0; i < 16; i++) vbl_palette[i] = flashPal[flash][i];
-    vbl_bands = glowBands[glow < GLOWS ? glow : GLOWS - 1];
+      /* the palette: dots brightened by a beat, the glow by the level */
+      for (i = 0; i < 16; i++) vbl_palette[i] = flashPal[flash][i];
+      vbl_bands = glowBands[glow < GLOWS ? glow : GLOWS - 1];
+    }
 
     /* Show it from the next VBL, once the last one asked for has been
      * taken. The next screen is the one shown before that: off the
@@ -574,7 +749,7 @@ int main(void) {
     while (vbl_screen) {
     }
     freeAfter = vbl_flipped;
-    vbl_screen = (uint32_t)display(k);
+    vbl_screen = (uint32_t)(tt ? pages[k] : display(k));
     k = (k + 1) % SCREENS;
     while (vbl_count <= freeAfter) {
     }
@@ -586,6 +761,7 @@ int main(void) {
   __asm__ volatile(".word 0xA009" ::: "d0", "d1", "d2", "a0", "a1", "a2", "cc");
   api->adlibClose();
   Mfree(mem);
+  if (ttMem) Mfree(ttMem);
   return 0;
 }
 

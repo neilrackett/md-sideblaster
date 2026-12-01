@@ -114,7 +114,8 @@ pattern; it was reworked by milestones 4 and 7.
   gradients, beat flashes and 18 channel meters, all driven by the levels.
 - **Speed in EmuMD:** about 26 fps on an 8 MHz STE and 33 on a Mega STE,
   which Orb switches to 16 MHz with its cache.
-- **It also runs on an emulated TT** under TOS 3.06, where SBTEST passes
+- **On a TT it uses TT Low's 256 colours**, with a smooth background in
+  place of the raster, redrawing every frame in EmuMD. SBTEST passes there
   too.
 - **Not yet run on hardware.**
 

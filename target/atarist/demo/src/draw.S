@@ -202,6 +202,43 @@ _erase_points:
         rts
 
 | ---------------------------------------------------------------------
+| void tt_copy(const uint8_t *from, uint8_t *to, long rows, long groups):
+| a TT's frame. The dots are drawn into a shadow laid out as an ST's
+| (8-byte groups, 160-byte rows), so draw_frame and its tables serve
+| both; this puts the shadow's three dot planes into TT Low's 8-plane
+| page (16-byte groups, 320-byte lines), each row on two lines, so its
+| pixels are square. The page's planes 3-7, the background, are left.
+        .globl  _tt_copy
+_tt_copy:
+        movem.l %d2-%d4,-(%sp)
+        movem.l 16(%sp),%a0-%a1
+        move.l  24(%sp),%d2
+        move.l  28(%sp),%d3
+        subq.w  #1,%d2
+        subq.w  #1,%d3
+.tc_row:
+        move.l  %a0,-(%sp)
+        move.l  %a1,-(%sp)
+        move.w  %d3,%d4
+.tc_group:
+        move.l  (%a0)+,%d0              | planes 0 and 1
+        move.w  (%a0)+,%d1              | plane 2
+        addq.l  #2,%a0
+        move.l  %d0,(%a1)
+        move.w  %d1,4(%a1)
+        move.l  %d0,320(%a1)            | and the line below
+        move.w  %d1,324(%a1)
+        lea     16(%a1),%a1
+        dbf     %d4,.tc_group
+        move.l  (%sp)+,%a1
+        move.l  (%sp)+,%a0
+        lea     160(%a0),%a0
+        lea     640(%a1),%a1
+        dbf     %d2,.tc_row
+        movem.l (%sp)+,%d2-%d4
+        rts
+
+| ---------------------------------------------------------------------
 | The VBL: show the screen main asked for, set the frame's palette,
 | start the raster, tick the music, then whatever was there before.
 
@@ -209,6 +246,7 @@ VIDEO_HI        = 0xFFFF8201
 VIDEO_MID       = 0xFFFF8203
 VIDEO_LO        = 0xFFFF820D
 PALETTE         = 0xFFFF8240
+TT_PALETTE      = 0xFFFF8400        | 256 words, plain 4-bit RGB
 MFP_IERA        = 0xFFFFFA07
 MFP_ISRA        = 0xFFFFFA0F
 MFP_IMRA        = 0xFFFFFA13
@@ -218,6 +256,7 @@ BAND_LINES      = 4
 
         .globl  _vbl_old, _vbl_handler, _vbl_screen, _vbl_count
         .globl  _vbl_palette, _vbl_bands, _vbl_ste, _vbl_flipped
+        .globl  _vbl_tt, _vbl_ttpal
         .even
 _vbl_old:       .long   0
 _vbl_screen:    .long   0       | set by main: shown from the next frame
@@ -226,6 +265,8 @@ _vbl_flipped:   .long   0       | _vbl_count when the last one was taken
 _vbl_bands:     .long   0       | colour 0 and 8 a band, 2 words each
 _vbl_palette:   .space  32      | the frame's 16 colours
 _vbl_ste:       .word   0       | set: the low byte of the base exists
+_vbl_tt:        .word   0       | set: a TT in TT Low, its 256 colours
+_vbl_ttpal:     .long   0       | and the frame's 256 of them
 band_ptr:       .long   0
 
 _vbl_handler:
@@ -244,6 +285,18 @@ _vbl_handler:
         lsr.w   #8,%d0
         move.b  %d0,VIDEO_HI.w
 .v_noflip:
+        tst.w   _vbl_tt
+        beq.s   .v_stpal
+        | A TT in TT Low: the whole palette, and no raster, as the
+        | background's gradient is in its pixels.
+        move.l  _vbl_ttpal,%a0
+        lea     TT_PALETTE.w,%a1
+        moveq   #127,%d0
+.v_ttpal:
+        move.l  (%a0)+,(%a1)+
+        dbf     %d0,.v_ttpal
+        bra.s   .v_music
+.v_stpal:
         lea     _vbl_palette,%a0
         lea     PALETTE.w,%a1
         moveq   #7,%d0
@@ -258,6 +311,7 @@ _vbl_handler:
         clr.b   MFP_TBCR.w
         move.b  #BAND_LINES,MFP_TBDR.w
         move.b  #8,MFP_TBCR.w           | event count: display-enable ends
+.v_music:
         jsr     _music_tick
         movem.l (%sp)+,%d0-%d1/%a0-%a1
         move.l  _vbl_old,-(%sp)

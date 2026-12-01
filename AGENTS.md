@@ -349,7 +349,17 @@ An OPL3 (and so an OPL2, drums included) for ported games, played by the RP and 
   - The beat drives the flash, and the channel envelopes drive the 18 meters.
 - **Speed in EmuMD:** about 26 frames a second on an 8 MHz STE (two VBLs a frame), and 33 on a Mega STE (two frames in three VBLs).
   - On a Mega STE, Orb sets 16 MHz and the cache (`$FFFF8E21` = 3) and puts it back on exit. TOS left it at 8 MHz, as fast as an STE.
-  - It also runs on a TT under TOS 3.06, where SBTEST passes too.
+  - SBTEST passes on a TT under TOS 3.06 too.
+- **On a TT, it's responsive, as STDL means it:** one binary that asks for more where the machine has it.
+  - It uses TT Low's 256 colours, with each of 240 rows shown on two of the 480 lines, so pixels are square. The mode is set with `Setscreen(page, page, 7)`, as STDL does.
+  - The dots are drawn as on an ST, into a shadow with an ST screen's layout, through the same `draw.S` and table formats. The y scale is square instead of 1.2. `tt_copy` puts the shadow's three dot planes onto the page, each row on two lines.
+  - **Why a shadow:** TT Low's 320-byte lines would put the sphere's rows past the ±32 KB that a word index reaches.
+  - Planes 3-7 hold a static background of 32 levels, drawn once with an ordered dither, so there's no raster and no Timer B. The glow is eased in 1/256ths of its radius; in 17 steps it showed rings.
+  - The palette is the 32 background levels times the 7 dot colours, written whole by the VBL into `$FF8400` (plain 4-bit RGB, not the STE's rotated bits). The TT's own 256 colours are saved and put back.
+  - The text uses the 8x16 system font on the page's own lines.
+  - Three pages of 150 KB come from ST RAM (`Mxalloc` mode 0). EmuMD's TT needs `-- --memsize 4`.
+  - It redraws every frame on Hatari's TT. STDL measured a real TT at 2.3-3.9 times slower than Hatari's on copies into ST RAM, so expect less there.
+  - A Falcon still gets ST Low.
   - All per-frame arithmetic is in tables built at start-up. libgcc's 32-bit divides were costing an eighth of the machine.
   - The next frame starts as soon as its screen has left the display (`vbl_flipped`).
 - **Lessons.**
