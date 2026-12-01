@@ -39,8 +39,4 @@ void backend_setMode(uint8_t mode);
 /* An LMC1992 command: bits 8-6 command, 5-0 value. */
 void backend_microwire(uint16_t cmd);
 
-/* OPL2 register write and status read. */
-void backend_adlibWrite(uint8_t reg, uint8_t val);
-uint8_t backend_adlibStatus(void);
-
 #endif /* BACKEND_H */

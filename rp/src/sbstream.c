@@ -15,7 +15,10 @@
 
 #include "sound.h"
 
-void sbstream_reset(sbstream *s) { memset(s, 0, sizeof *s); }
+void sbstream_reset(sbstream *s, uint16_t latency) {
+  memset(s, 0, sizeof *s);
+  s->latency = latency;
+}
 
 static void put(sbstream *s, uint16_t pos, uint16_t word,
                 void (*overflow)(void *ctx, uint16_t word), void *ctx) {
@@ -27,10 +30,8 @@ static void put(sbstream *s, uint16_t pos, uint16_t word,
     while (s->head != s->tail) {
       overflow(ctx, s->q[s->head].word);
       s->head = (uint16_t)((s->head + 1u) % SBSTREAM_QUEUE);
-      s->dropped++;
     }
     overflow(ctx, word);
-    s->dropped++;
     return;
   }
   s->q[s->tail].pos = pos;
@@ -41,20 +42,28 @@ static void put(sbstream *s, uint16_t pos, uint16_t word,
 void sbstream_frame(sbstream *s, uint16_t heard, uint16_t now, uint16_t first,
                     const uint16_t *ev, unsigned n,
                     void (*overflow)(void *ctx, uint16_t word), void *ctx) {
-  uint16_t est = (uint16_t)(heard + SOUND_LATENCY - now);
+  uint16_t est = (uint16_t)(heard + s->latency - now);
   uint16_t t = first;
 
   if (!s->synced) {
     s->synced = true;
     s->offset = est;
     s->still = 0;
-    s->lastPos = (uint16_t)(heard + SOUND_LATENCY - (uint16_t)(now - first));
+    s->lastPos = (uint16_t)(heard + s->latency - (uint16_t)(now - first));
   } else if (now == s->lastNow) {
     /* No time has passed in the stream: either a tick of the program's
      * fell between two of ours, or it does not keep time at all. After
-     * a few, take the latter: play its writes a latency after now. */
+     * a few, take the latter: play its writes a latency after now. And
+     * before its time has ever moved, a program has said nothing about
+     * where its ticks fall against ours (it opened, then did something
+     * slow before starting its music): follow now until it does. */
     if (s->still < 255) s->still++;
-    if (s->still >= SBSTREAM_STILL_FRAMES) s->offset = est;
+    if (s->still >= SBSTREAM_STILL_FRAMES || !s->moved) s->offset = est;
+  } else if (!s->moved) {
+    /* its first tick: from here on its time is what to follow */
+    s->moved = true;
+    s->still = 0;
+    s->offset = est;
   } else {
     int16_t d = (int16_t)(uint16_t)(est - s->offset);
     s->still = 0;

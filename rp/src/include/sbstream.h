@@ -58,7 +58,9 @@ typedef struct {
 
 typedef struct {
   /* the clock */
+  uint16_t latency; /* samples from heard to "now" in the stream */
   bool synced;
+  bool moved;       /* the stream time has moved since the first frame */
   uint16_t offset;  /* frame = stream time + offset */
   uint16_t lastNow; /* the stream time the last frame reported */
   uint8_t still;    /* frames in a row in which it did not move */
@@ -68,13 +70,13 @@ typedef struct {
   sbstream_event q[SBSTREAM_QUEUE];
   uint16_t head; /* next to play */
   uint16_t tail; /* next free */
-  uint32_t dropped; /* played at once, the queue being full */
   uint32_t late;    /* played after their time */
   uint16_t worst;   /* the latest any was, in frames */
 } sbstream;
 
-/* Forget everything: a new session. */
-void sbstream_reset(sbstream *s);
+/* Forget everything: a new session, with its latency in samples
+ * (SOUND_LATENCY for DMA). */
+void sbstream_reset(sbstream *s, uint16_t latency);
 
 /* One frame from the ST. heard: the frame being heard on the ST (low 16
  * bits of the RP's own frame count); now, first: the program's stream

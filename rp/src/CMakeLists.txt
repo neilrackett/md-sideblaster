@@ -157,6 +157,7 @@ target_sources(${PROJECT_NAME} PRIVATE
         xpadstate.c
         sound.c
         sbstream.c
+        ymconv.c
         settings/settings.c)
 
 # MD/SideBlaster's OPL2 and OPL3: DOSBox's dbopl, in Chocolate Doom's C

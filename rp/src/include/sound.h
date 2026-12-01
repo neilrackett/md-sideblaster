@@ -42,11 +42,41 @@
 #define SOUND_MAGIC 0x5342  /* 'SB' */
 #define SOUND_VERSION 2
 
-/* Stereo, 8-bit signed, at the STE's 25,033 Hz DMA rate: a frame is two
- * bytes, left then right. An OPL2 (the OPL3's NEW bit clear) plays the
- * same on both. */
-#define SOUND_RATE 25033u
+/* How the sound reaches the ST, which the resident says in every frame.
+ * A program picks it (adlibOpenAs); adlibOpen gives DMA where there is
+ * DMA and notes where there is not. The chip always runs at SOUND_RATE:
+ * setting it up for another rate is far too slow to do when a session
+ * opens.
+ *
+ * DMA: stereo, 8-bit signed, at the STE's 25,033 Hz: a ring frame is two
+ * bytes, left then right, which the resident copies into the RAM buffer
+ * its DMA loops over. An OPL2 (the OPL3's NEW bit clear) plays the same
+ * on both. Stream time is in samples.
+ *
+ * YM: notes. SOUND_YM_HZ times a second the chip's state becomes a YM
+ * register set (ymconv.h): a ring frame is the YM's registers 0-10 and
+ * five bytes of padding, and the resident's hook writes the one for
+ * _hz_200's now. Almost free on the ST.
+ *
+ * STREAM: samples through the YM, at the rate the program asked for,
+ * which is Timer A's: the mix low-passed for it (sound.c's lowpass) and
+ * sampled at it. A ring frame is three longs, $08 0 a 0, $09 0 b 0 and
+ * $0A 0 c 0, and four spare bytes: a Timer A interrupt on the ST writes
+ * each long to $FF8800, a register select and its value, three YM
+ * volumes that sum to the sample (BLASTER's table, ymtab.h).
+ *
+ * Whatever the output, stream time is in samples at SOUND_RATE. */
+#define SOUND_OUT_DMA 1
+#define SOUND_OUT_YM 2
+#define SOUND_OUT_STREAM 3
+#define SOUND_RATE 25033u /* the chip's, and the DMA's */
 #define SOUND_FRAME_BYTES 2u
+#define SOUND_YM_HZ 200u /* _hz_200's */
+#define SOUND_YM_FRAME_BYTES 16u
+#define SOUND_YM_LEAD_FRAMES 8u /* 40 ms */
+#define SOUND_STREAM_FRAME_BYTES 16u
+#define SOUND_STREAM_MIN 2410u  /* Timer A at /4, data 255 */
+#define SOUND_STREAM_MAX 19820u /* data 31 */
 
 /* What is playing, for visualisers: one record per SOUND_BLOCK_FRAMES of
  * the ring, written when the block is rendered. The ST picks the one for
@@ -75,9 +105,9 @@
 /* ROM3 command, one per hook tick while the device is open. Payload, in
  * words: the usual zero token (two words), the ST's ring read offset,
  * the ring offset being heard, the program's stream time now and at the
- * frame's first event (frames, low 16 bits), then the events
- * (sbstream.h). Core 1 reads these itself; chandler is told to ignore
- * the range. */
+ * frame's first event (samples at the session's rate, low 16 bits), the
+ * output (SOUND_OUT_*) and its rate in Hz, then the events (sbstream.h).
+ * Core 1 reads these itself; chandler is told to ignore the range. */
 #define APP_SB_STREAM 0x5852
 #define APP_SB_FIRST APP_SB_STREAM
 #define APP_SB_LAST 0x585F

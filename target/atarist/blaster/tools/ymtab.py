@@ -4,56 +4,48 @@
 
 """Generate src/ymtab.h: three YM2149 volumes for each 8-bit sample level.
 
-The software backend plays a sample by setting the volumes of all three
-YM channels, with their tone and noise off, so that the three levels sum
-to the sample's amplitude. For each of the 256 levels this picks the
-triple whose summed amplitude is closest to a straight line from silence
-to all three channels at full volume.
+A sample is played by setting the volumes of all three YM channels,
+with their tone and noise off, so that together they make the sample's
+amplitude. For each of the 256 levels this picks the triple whose output
+is closest to a straight line from silence to all three at full volume.
 
-The amplitudes are the YM's measured 4-bit volume curve (from Ayumi,
-the same table MAME and Hatari use), as in md-speccy's wav_to_ym4.py.
-Searching 4096 triples per level would take the ST seconds at install,
-so it is done here and the output is committed.
+The outputs are a real ST's, measured by Paulo Simoes for every triple
+(ym2149_fixed_vol.h, from Hatari, which mixes with the same table). The
+three channels share one output, so they do not simply add: a table
+built by adding each channel's own curve went up and down near the
+middle by as much as 28 levels in 255, which was heard as a rustle on
+any quiet passage. This one never goes down, and steps by at most about
+3 levels near the middle. Searching 4096 triples per level would take
+the ST seconds at install, so it is done here and the output is
+committed.
 
     python3 tools/ymtab.py > src/ymtab.h
 """
 
-import itertools
+import os
+import re
 
-YM_AMP = [
-    0.0,
-    0.00772106507973,
-    0.0139620050355,
-    0.0200198367285,
-    0.029694056611,
-    0.0403906767737,
-    0.0583352407111,
-    0.0777652789246,
-    0.111085679408,
-    0.148340921749,
-    0.211551079576,
-    0.281101701381,
-    0.400427252613,
-    0.53443198291,
-    0.75800717174,
-    1.0,
-]
+
+def measured():
+    """volume_table[C][B][A] from ym2149_fixed_vol.h."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "ym2149_fixed_vol.h")
+    text = re.sub(r"/\*.*?\*/", "", open(path).read(), flags=re.S)
+    vals = [int(v) for v in re.findall(r"\d+", text)]
+    assert len(vals) == 4096, len(vals)
+    return lambda a, b, c: vals[(c * 16 + b) * 16 + a]
 
 
 def main():
-    # Every distinct triple, highest volume first, by summed amplitude.
-    triples = sorted(
-        {tuple(sorted(t, reverse=True))
-         for t in itertools.product(range(16), repeat=3)},
-        key=lambda t: sum(YM_AMP[v] for v in t))
-    sums = [sum(YM_AMP[v] for v in t) for t in triples]
-    top = sums[-1]
+    out = measured()
+    triples = sorted(((out(a, b, c), (a, b, c)) for a in range(16)
+                      for b in range(16) for c in range(16)))
+    lo, hi = triples[0][0], triples[-1][0]
 
     rows = []
     for level in range(256):
-        target = top * level / 255
-        best = min(range(len(triples)), key=lambda i: abs(sums[i] - target))
-        rows.append(triples[best])
+        target = lo + (hi - lo) * level / 255
+        rows.append(min(triples, key=lambda t: abs(t[0] - target))[1])
 
     print("/*")
     print(" * Copyright (C) 2026 Neil Rackett")

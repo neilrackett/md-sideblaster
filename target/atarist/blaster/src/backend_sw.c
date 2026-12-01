@@ -172,12 +172,3 @@ void backend_microwire(uint16_t cmd) {
     buildTable(v);
   }
 }
-
-/* No OPL2 here: writes go nowhere and status reads as 0, so AdLib
- * detection fails as it should. */
-void backend_adlibWrite(uint8_t reg, uint8_t val) {
-  (void)reg;
-  (void)val;
-}
-
-uint8_t backend_adlibStatus(void) { return 0; }

@@ -26,3 +26,10 @@ emu-test:
 .PHONY: emu-sbtest
 emu-sbtest:
 	MDFW=$(EMUMD)/tools/mdfw emu/sbtest.sh
+
+## And on a plain ST, through the YM: adlibOpenAs, the OPL's notes, an
+## 8 kHz stream, and what each costs the CPU (emu/sbymtest.sh,
+## emu/sbymtest.py). TOS= a TOS image, e.g. 1.04 for an ST with no jar.
+.PHONY: emu-sbymtest
+emu-sbymtest:
+	MDFW=$(EMUMD)/tools/mdfw $(if $(TOS),TOS="$(abspath $(TOS))") emu/sbymtest.sh

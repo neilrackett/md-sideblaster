@@ -47,10 +47,11 @@ Run all of these after any change:
 
 | Command | What it checks |
 | --- | --- |
-| `make -C rp/test test` | the Xpad block, rumble, and the OPL stream's timing and levels (host) |
+| `make -C rp/test test` | the Xpad block, rumble, the OPL stream's timing and levels, and the notes (`ymconv`) (host) |
 | `make -C target/atarist/blaster/test test` | the decoder and register model host tests (154 checks) |
-| `make blaster-test` | builds BLASTER, DMATEST, SNDCLR, SBTEST and SBEXIT, then runs the Hatari matrix |
+| `make blaster-test` | builds BLASTER, DMATEST, SNDCLR, SBTEST, SBEXIT and SBYM, then runs the Hatari matrix |
 | `make emu-sbtest` | the OPL3 end to end in EmuMD (`emu/sbtest.sh`): detection, timing, stereo, drums, levels, exit without closing |
+| `make emu-sbymtest` | the OPL on a plain ST in EmuMD, in real time (`emu/sbymtest.sh`): notes, an 8 kHz stream, the serial port left alone, the CPU bench; `TOS=…/tos104uk.img` for a TOS with no jar |
 | `make emu-test` | pads and rumble end to end in EmuMD |
 | `make demo` | Orb (`ORB.PRG`) and its levels printer (`ORBLV.PRG`) |
 | `cd target/atarist && STCMD_NO_TTY=1 ./build.sh $PWD all` | rebuilds the cartridge and `target_firmware.h` |
@@ -118,6 +119,23 @@ pattern; it was reworked by milestones 4 and 7.
   place of the raster, redrawing every frame in EmuMD. SBTEST passes there
   too.
 - **Not yet run on hardware.**
+
+### The OPL on a plain ST (done 2026-12-01, EmuMD)
+
+- **The program chooses** with `adlibOpenAs` (`SBLA` version 4); `adlibOpen`
+  is the DMA where there is one and the notes otherwise. No terminal setting.
+- **Notes:** the OPL's three loudest voices as YM tones, drums as noise,
+  written by the hook. About 1.5% of an 8 MHz ST.
+- **A stream:** the real FM sound as samples through the YM's three
+  volumes, from Timer A at the program's rate (2.4-19.8 kHz). 22% of an
+  8 MHz ST at 6 kHz, 28% at 8, 35% at 10, 44% at 12.5. Timer D, and so the
+  serial port and COMpad, are left alone.
+- **A cookie jar on TOS 1.00-1.04**, so `SBLA` is found there.
+- **Fixed on the way:** a session no longer re-sets the chip's rate (that
+  stalled core 1 and cut a session's first 82 ms), and a slow start no
+  longer moves the first note.
+- **Not yet run on hardware**, and the device build has not been re-run
+  since.
 
 ## To come
 
@@ -219,8 +237,8 @@ BLASTER gets `backend_md` in place of the 68000 replay:
 
 ## Later options (not milestones)
 
-- **OPL-to-YM register translation** as a zero-CPU fallback. STDL already has
-  `stdl_opl.h`.
+- **Two YM channels for a stream**, as md-doom's table does, would save
+  about 24 cycles a sample (about 3% at 8 kHz), for coarser steps.
 - **Orb on faster machines:** more points on a Mega STE or TT, which have
   the time for them.
 

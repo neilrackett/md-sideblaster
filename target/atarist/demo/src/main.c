@@ -50,7 +50,6 @@
 #define MAX_PLOTS (NLAT * NLON + DUST)
 #define BANDS 51 /* colour 0 and 8 at the top, then every 4 lines */
 #define SCALE_BYTES 65536L
-#define RADIUS_PX 1.6  /* pixels a radius unit */
 #define WAVE_MAX 9     /* radius units at full amplitude */
 #define LEVELS_MAX 31
 

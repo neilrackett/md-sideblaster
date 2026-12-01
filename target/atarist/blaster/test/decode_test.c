@@ -52,11 +52,6 @@ void backend_microwire(uint16_t cmd) {
   mwCalls++;
   lastMw = cmd;
 }
-void backend_adlibWrite(uint8_t reg, uint8_t val) {
-  (void)reg;
-  (void)val;
-}
-uint8_t backend_adlibStatus(void) { return 0; }
 
 static int inWindow(uint32_t a) { return a >= DMA_FIRST && a <= DMA_LAST; }
 

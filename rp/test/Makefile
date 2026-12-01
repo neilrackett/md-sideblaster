@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Host tests for the Xpad block writer, the rumble decisions and
-# MD/SideBlaster's stream timing and levels. Need nothing but a C
+# MD/SideBlaster's stream timing and levels, and its OPL-to-YM
+# conversion (through dbopl, built without its warnings, as the RP has it). Need nothing but a C
 # compiler: stub/ stands in for the Pico SDK headers xpadstate.c pulls
 # in, and rumble.h and sbstream.c have none.
 CC      = cc
@@ -18,6 +19,9 @@ test: | $(BUILD)
 	@$(BUILD)/rumble_test
 	$(CC) $(CFLAGS) sbstream_test.c ../src/sbstream.c -o $(BUILD)/sbstream_test
 	@$(BUILD)/sbstream_test
+	$(CC) -O2 -w -I ../src/opl -c ../src/opl/dbopl.c -o $(BUILD)/dbopl.o
+	$(CC) $(CFLAGS) ymconv_test.c ../src/ymconv.c $(BUILD)/dbopl.o -lm -o $(BUILD)/ymconv_test
+	@$(BUILD)/ymconv_test
 
 $(BUILD):
 	@mkdir -p $(BUILD)

@@ -36,6 +36,7 @@
 
 #include "sound.h"
 
+#include <math.h>
 #include <stdbool.h>
 #include <string.h>
 
@@ -43,10 +44,13 @@
 #include "commemul.h"
 #include "constants.h"
 #include "debug.h"
-#include "opl/dbopl.h"
 #include "pico/multicore.h"
 #include "pico/time.h"
 #include "sbstream.h"
+#include "ymconv.h" /* and dbopl.h, which has no guard against twice */
+/* BLASTER's table of three YM volumes for each 8-bit sample, which the
+ * stream to an ST without DMA plays: one table for both. */
+#include "../../target/atarist/blaster/src/ymtab.h"
 #if PICO_ON_DEVICE
 #include "pico/flash.h"
 #endif
@@ -54,12 +58,10 @@
 #define CHUNK 64u       /* frames a render step, at most */
 #define IDLE_US 200000u /* no frame for this long: the device is closed */
 #define SOUND_SHIFT 7   /* dbopl's mix down to 8 bits */
-#define HDR_WORDS 6u    /* token (2), read, heard, now, first */
+#define HDR_WORDS 8u    /* token (2), read, heard, now, first, out, rate */
 #define MAX_WORDS 1024u /* what is kept of one of our frames' payload */
-#define ENV_HEARD 256u  /* attenuation (3/16 dB) below which a channel shows */
 
 #define RING_MASK (SOUND_RING_SIZE - 1u)
-#define BLOCK_BYTES (SOUND_BLOCK_FRAMES * SOUND_FRAME_BYTES)
 
 _Static_assert((SOUND_RING_SIZE & RING_MASK) == 0, "ring size: a power of 2");
 _Static_assert(SOUND_HEADER_OFFSET >= CHANDLER_APP_FREE_OFFSET + 0xA0,
@@ -135,16 +137,115 @@ static void overflow(void *ctx, uint16_t w) {
   apply(w);
 }
 
+/* ---- the session's output ----------------------------------------- */
+
+/* What the resident's frames say the ST does with the ring
+ * (SOUND_OUT_*), and what follows from it. */
+static struct {
+  uint16_t asked;      /* the frame's output and rate */
+  uint16_t askedHz;
+  uint16_t hz;         /* ring frames a second */
+  uint16_t out;        /* what is made of it: DMA for one not known */
+  uint16_t frameBytes; /* a ring frame */
+  uint16_t leadBytes;  /* rendered ahead of the ST's read offset */
+  uint16_t blockBytes; /* a level record's worth of ring */
+  uint16_t latency;    /* samples, as sbstream.h has it */
+} o;
+
+/* STREAM: the mix low-passed before a ring frame is taken from it, so
+ * what is above half the rate does not fold back down as noise: an
+ * 8-pole Butterworth at 0.42 of the rate, four biquads in Q14. Averaging
+ * the samples between frames left aliasing 20 dB below the music, which
+ * was heard as a rustle; this is 38 dB. Samples are 13 bits (the mix >>
+ * (SOUND_SHIFT - 5), clamped), which leaves the sums 4 bits short of
+ * overflowing even at the clamp. */
+#define LP_FRAC 14
+static struct {
+  int32_t b0, a1, a2; /* b1 = 2 b0, b2 = b0 */
+  int32_t x1, x2, y1, y2;
+} lp[4];
+
+/* Set up for a stream at hz, its state cleared. Once a session, so the
+ * float here is no cost. */
+static void lowpassFor(uint16_t hz) {
+  static const float q[4] = {0.50979558f, 0.60134489f, 0.89997622f,
+                             2.56291545f};
+  float k = tanf(3.14159265f * 0.42f * hz / SOUND_RATE);
+  float one = (float)(1 << LP_FRAC);
+  memset(lp, 0, sizeof lp);
+  for (unsigned i = 0; i < 4; i++) {
+    float n = 1.0f / (1.0f + k / q[i] + k * k);
+    lp[i].b0 = (int32_t)(k * k * n * one + 0.5f);
+    lp[i].a1 = (int32_t)(2.0f * (k * k - 1.0f) * n * one - 0.5f);
+    lp[i].a2 = (int32_t)((1.0f - k / q[i] + k * k) * n * one + 0.5f);
+  }
+}
+
+/* One sample of the mono mix through the low-pass, in the mix's scale. */
+static int32_t lowpass(int32_t m) {
+  int32_t x = m >> (SOUND_SHIFT - 5);
+  if (x > 8191) x = 8191;
+  if (x < -8191) x = -8191;
+  for (unsigned i = 0; i < 4; i++) {
+    int32_t y = (lp[i].b0 * (x + 2 * lp[i].x1 + lp[i].x2) -
+                 lp[i].a1 * lp[i].y1 - lp[i].a2 * lp[i].y2 +
+                 (1 << (LP_FRAC - 1))) >>
+                LP_FRAC; /* rounded, so the sections add no DC of their own */
+    lp[i].x2 = lp[i].x1;
+    lp[i].x1 = x;
+    lp[i].y2 = lp[i].y1;
+    lp[i].y1 = y;
+    x = y;
+  }
+  return x * (1 << (SOUND_SHIFT - 5));
+}
+
+/* A new session's output. The latencies are lead plus slack for a write
+ * to reach the RP (a hook tick, and the beat of a program's own ticks
+ * against it): measured for DMA (sound.h), the same reasoning for the
+ * others, which have no DMA buffer between the ring and the ear. */
+static void configure(uint16_t out, uint16_t hz) {
+  o.asked = o.out = out;
+  o.askedHz = o.hz = hz;
+  if (out == SOUND_OUT_YM) {
+    o.hz = SOUND_YM_HZ;
+    o.frameBytes = SOUND_YM_FRAME_BYTES;
+    o.leadBytes = SOUND_YM_LEAD_FRAMES * SOUND_YM_FRAME_BYTES;
+    o.blockBytes = 4 * SOUND_YM_FRAME_BYTES; /* 20 ms */
+    o.latency = (uint16_t)(SOUND_RATE * 70u / 1000u); /* 40 ms lead + 30 */
+  } else if (out == SOUND_OUT_STREAM) {
+    o.hz = hz < SOUND_STREAM_MIN   ? SOUND_STREAM_MIN
+           : hz > SOUND_STREAM_MAX ? SOUND_STREAM_MAX
+                                   : hz;
+    lowpassFor(o.hz);
+    o.frameBytes = SOUND_STREAM_FRAME_BYTES;
+    o.leadBytes = (uint16_t)(o.hz * 3u / 100u * SOUND_STREAM_FRAME_BYTES);
+    /* 64, 128 or 256 ring frames: 10-26 ms, inside the 30 ms lead, so
+     * the record for what is heard is always finished; the resident
+     * reckons it the same way */
+    o.blockBytes = (uint16_t)((o.hz < 6400u    ? 64u
+                               : o.hz < 12800u ? 128u
+                                               : 256u) *
+                              SOUND_STREAM_FRAME_BYTES);
+    o.latency = (uint16_t)(SOUND_RATE * 75u / 1000u); /* 30 ms lead + 45 */
+  } else {
+    o.out = SOUND_OUT_DMA;
+    o.hz = SOUND_RATE;
+    o.frameBytes = SOUND_FRAME_BYTES;
+    o.leadBytes = SOUND_LEAD_BYTES;
+    o.blockBytes = SOUND_BLOCK_FRAMES * SOUND_FRAME_BYTES;
+    o.latency = SOUND_LATENCY;
+  }
+}
+
 /* ---- what is playing ----------------------------------------------- */
 
 static sblevels levels;
 
-/* An operator's loudness for the record: 255 at full, 0 from 48 dB down. */
-static uint8_t opLevel(const Operator *op) {
-  uint32_t att;
-  if (op->state == OFF) return 0;
-  att = (uint32_t)op->volume + op->currentLevel;
-  return (uint8_t)(att >= ENV_HEARD ? 0 : 255u - att);
+/* n bytes into the window, two to a word, the first the ST's even one */
+static void put(volatile uint16_t *w, const uint8_t *b, unsigned n) {
+  for (unsigned i = 0; i < n; i += 2)
+    w[i / 2] = (uint16_t)((b[i] << 8) | b[i + 1]);
 }
 
 static void finishBlock(uint32_t ringOff) {
@@ -157,33 +258,41 @@ static void finishBlock(uint32_t ringOff) {
   sblevels_finish(&levels, &r);
   for (unsigned c = 0; c < SBLEVEL_CHANNELS; c++) {
     /* the carrier, and in rhythm mode both of channels 7 and 8's
-     * operators, which are four of the drums */
-    uint8_t v = opLevel(&chip.chan[c].op[1]);
+     * operators, which are four of the drums; by OPL channel, which is
+     * not dbopl's order */
+    const Channel *ch = ymconv_channel(&chip, (int)c);
+    uint8_t v = ymconv_level(&ch->op[1]);
     if (rhythm && (c == 7 || c == 8)) {
-      uint8_t v0 = opLevel(&chip.chan[c].op[0]);
+      uint8_t v0 = ymconv_level(&ch->op[0]);
       if (v0 > v) v = v0;
     }
     r.chan[c] = v;
   }
   w = window(SOUND_LEVELS_OFFSET +
-             ((ringOff / BLOCK_BYTES) % SOUND_LEVEL_RECORDS) *
+             ((ringOff / o.blockBytes) % SOUND_LEVEL_RECORDS) *
                  SOUND_LEVEL_SIZE);
-  for (unsigned i = 0; i < SOUND_LEVEL_SIZE; i += 2)
-    w[i / 2] = (uint16_t)((b[i] << 8) | b[i + 1]);
+  put(w, b, SOUND_LEVEL_SIZE);
 }
 
 /* ---- rendering ----------------------------------------------------- */
 
-static uint32_t frames;   /* rendered, ever: the stream's clock */
+static uint32_t samples;  /* rendered, ever: the stream's clock */
+static struct {
+  uint32_t phase; /* YM, STREAM: SOUND_RATE a ring frame, hz a sample */
+  uint16_t n;     /* samples since the last ring frame */
+} rs;
 static uint16_t readOff;  /* the ST's, from its last frame */
 static uint16_t writeOff; /* rendered up to */
+static ymconv_state ym;
 
 /* dbopl's mix to 8 bits, with a soft knee: past KNEE, a quarter of the
  * rise gets through, so a loud mix squashes rather than clips, up to
  * about 1.7 times full scale. */
 #define KNEE 96
 static int8_t to8(int32_t v) {
-  v >>= SOUND_SHIFT;
+  /* rounded: truncating turned a near-silent mix into a flicker between
+   * -1 and 0, which a stream's YM table made a steady rustle */
+  v = (v + (1 << (SOUND_SHIFT - 1))) >> SOUND_SHIFT;
   if (v > KNEE) v = KNEE + ((v - KNEE) >> 2);
   if (v < -KNEE) v = -KNEE - ((-KNEE - v) >> 2);
   if (v > 127) v = 127;
@@ -191,8 +300,16 @@ static int8_t to8(int32_t v) {
   return (int8_t)v;
 }
 
-/* n frames (at most CHUNK, and never across a block) into the ring. */
-static void renderFrames(uint32_t n) {
+/* A ring frame is done: a level block's last finishes its record. */
+static void advance(void) {
+  writeOff = (uint16_t)((writeOff + o.frameBytes) & RING_MASK);
+  if ((writeOff & (o.blockBytes - 1u)) == 0)
+    finishBlock((writeOff + SOUND_RING_SIZE - o.blockBytes) & RING_MASK);
+}
+
+/* n samples (at most CHUNK, and for notes never past a set's sample)
+ * into the ring, as the session's output has them. */
+static void emit(uint32_t n) {
   volatile uint16_t *ring = window(SOUND_RING_OFFSET);
 
   if (chip.opl3Active) {
@@ -203,30 +320,64 @@ static void renderFrames(uint32_t n) {
     for (uint32_t i = n; i-- > 0;) mix[2 * i] = mix[2 * i + 1] = mix[i];
   }
   for (uint32_t i = 0; i < n; i++) {
-    int32_t l = mix[2 * i], r = mix[2 * i + 1];
+    int32_t l = mix[2 * i], r = mix[2 * i + 1], y = 0;
+    volatile uint16_t *at = ring + (writeOff & RING_MASK) / 2u;
     sblevels_add(&levels, (l + r) >> 1);
-    ring[((writeOff & RING_MASK) / 2u) + i] =
-        (uint16_t)(((uint8_t)to8(l) << 8) | (uint8_t)to8(r));
+    if (o.out == SOUND_OUT_DMA) {
+      at[0] = (uint16_t)(((uint8_t)to8(l) << 8) | (uint8_t)to8(r));
+      advance();
+      continue;
+    }
+    /* notes and a stream: a ring frame every SOUND_RATE / hz samples */
+    if (o.out == SOUND_OUT_STREAM) y = lowpass((l + r) >> 1);
+    rs.n++;
+    rs.phase += o.hz;
+    if (rs.phase < SOUND_RATE) continue;
+    rs.phase -= SOUND_RATE;
+    if (o.out == SOUND_OUT_YM) {
+      /* the chip as it is now: fill() ends a chunk on this sample */
+      uint8_t f[SOUND_YM_FRAME_BYTES];
+      memset(f, 0, sizeof f);
+      ymconv_frame(&ym, &chip, f);
+      put(at, f, sizeof f);
+    } else {
+      /* mono, as the YM's three channels sum to one sample */
+      const uint8_t *v = ymtab_levels[(uint8_t)(to8(y) + 128)];
+      at[0] = 0x0800u;
+      at[1] = (uint16_t)(v[0] << 8);
+      at[2] = 0x0900u;
+      at[3] = (uint16_t)(v[1] << 8);
+      at[4] = 0x0A00u;
+      at[5] = (uint16_t)(v[2] << 8);
+      at[6] = at[7] = 0;
+    }
+    rs.n = 0;
+    advance();
   }
-  writeOff = (uint16_t)((writeOff + n * SOUND_FRAME_BYTES) & RING_MASK);
-  frames += n;
-  if (writeOff % BLOCK_BYTES == 0)
-    finishBlock((writeOff + SOUND_RING_SIZE - BLOCK_BYTES) & RING_MASK);
+  samples += n;
 }
 
 static sbstream stream;
 
 static void fill(void) {
-  while (((uint32_t)(writeOff - readOff) & RING_MASK) < SOUND_LEAD_BYTES) {
-    uint16_t pos = (uint16_t)frames;
+  /* The ST has read past what we had rendered: the notes and a stream
+   * read by the clock, and core 1 was held up for longer than the lead
+   * (a flash write pauses it). Carry on from where the ST is, rather
+   * than a ring's worth behind it. */
+  if (((uint32_t)(writeOff - readOff) & RING_MASK) >
+      o.leadBytes + CHUNK * o.frameBytes)
+    writeOff = readOff;
+  while (((uint32_t)(writeOff - readOff) & RING_MASK) < o.leadBytes) {
+    uint16_t pos = (uint16_t)samples;
     uint16_t w;
-    uint32_t inBlock = SOUND_BLOCK_FRAMES -
-                       (writeOff / SOUND_FRAME_BYTES) % SOUND_BLOCK_FRAMES;
-    uint32_t n;
+    uint32_t room, n;
 
     while (sbstream_due(&stream, pos, &w)) apply(w);
-    n = sbstream_until(&stream, pos, inBlock < CHUNK ? inBlock : CHUNK);
-    renderFrames(n ? n : 1u);
+    room = o.out == SOUND_OUT_YM
+               ? (SOUND_RATE - rs.phase + o.hz - 1u) / o.hz
+               : CHUNK;
+    n = sbstream_until(&stream, pos, room < CHUNK ? room : CHUNK);
+    emit(n ? n : 1u);
     header()[SOUND_HDR_WRITE] = writeOff; /* after the frames */
   }
   header()[SOUND_HDR_LATE] = (uint16_t)stream.late;
@@ -259,25 +410,33 @@ static struct {
 static void frame(void) {
   uint16_t *p = parser.payload;
   uint16_t heardOff;
-  uint32_t heard;
+  uint32_t heard, ahead;
   unsigned n;
 
   if (parser.command != APP_SB_STREAM || parser.got < HDR_WORDS) return;
   lastFrameUs = time_us_32();
-  if (!streamOpen) {
-    /* the ST starts reading where we had got to */
+  if (!streamOpen || p[6] != o.asked || p[7] != o.askedHz) {
+    /* a session, or a new output: the ST starts reading where we had
+     * got to */
+    if (!streamOpen) {
+      header()[SOUND_HDR_OPENS] = ++opens;
+      DPRINTF("sound: open, output %u at %u Hz\n", p[6], p[7]);
+    }
     streamOpen = true;
-    header()[SOUND_HDR_OPENS] = ++opens;
-    DPRINTF("sound: open\n");
-    writeOff = p[2] & RING_MASK & ~3u;
-    sbstream_reset(&stream);
+    configure(p[6], p[7]);
+    writeOff = (uint16_t)(p[2] & RING_MASK & ~(o.frameBytes - 1u));
+    memset(&rs, 0, sizeof rs);
+    sbstream_reset(&stream, o.latency);
     sblevels_reset(&levels);
+    ymconv_reset(&ym);
     chipReset();
   }
-  readOff = p[2] & RING_MASK & ~3u;
+  readOff = (uint16_t)(p[2] & RING_MASK & ~(o.frameBytes - 1u));
   heardOff = p[3] & RING_MASK;
-  heard = frames - ((uint32_t)(writeOff - heardOff) & RING_MASK) /
-                       SOUND_FRAME_BYTES;
+  /* what is heard, in samples: what we have rendered, less what is in
+   * the ring ahead of it, and what is not yet in a ring frame */
+  ahead = ((uint32_t)(writeOff - heardOff) & RING_MASK) / o.frameBytes;
+  heard = samples - rs.n - ahead * SOUND_RATE / o.hz;
   n = (parser.got < MAX_WORDS ? parser.got : MAX_WORDS) - HDR_WORDS;
   sbstream_frame(&stream, (uint16_t)heard, p[4], p[5], &p[HDR_WORDS], n,
                  overflow, NULL);
@@ -372,18 +531,11 @@ void sound_start(void) {
   /* on core 0, which has the time: the tables take floating point */
   DBOPL_InitTables();
   Chip__Chip(&chip);
-  Chip__Setup(&chip, SOUND_RATE);
-  chipReset();
+  Chip__Setup(&chip, SOUND_RATE); /* a session's open resets it */
 
-  h[SOUND_HDR_MAGIC] = 0; /* core 1 sets it once it is reading ROM3 */
+  /* everything 0, magic too: core 1 sets it once it is reading ROM3 */
+  for (unsigned i = 0; i <= SOUND_HDR_WORST; i++) h[i] = 0;
   h[SOUND_HDR_VERSION] = SOUND_VERSION;
-  h[SOUND_HDR_WRITE] = 0;
-  h[SOUND_HDR_LOAD] = 0;
-  h[SOUND_HDR_PEAK] = 0;
-  h[SOUND_HDR_LATE] = 0;
-  h[SOUND_HDR_BAD] = 0;
-  h[SOUND_HDR_OPENS] = 0;
-  h[SOUND_HDR_WORST] = 0;
   memset((void *)window(SOUND_LEVELS_OFFSET), 0,
          SOUND_LEVEL_RECORDS * SOUND_LEVEL_SIZE);
   memset((void *)window(SOUND_RING_OFFSET), 0, SOUND_RING_SIZE);

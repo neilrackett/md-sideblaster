@@ -34,7 +34,7 @@ static void wr(long reg, long val) { Chip__WriteReg(&chip, (Bit32u)reg, (Bit8u)v
 
 static int8_t to8(int32_t v) {
   if (abs(v) > peak) peak = abs(v);
-  v >>= SHIFT;
+  v = (v + (1 << (SHIFT - 1))) >> SHIFT; /* rounded, as sound.c */
   /* sound.c's soft knee */
   if (v > 96) v = 96 + ((v - 96) >> 2);
   if (v < -96) v = -96 - ((-96 - v) >> 2);

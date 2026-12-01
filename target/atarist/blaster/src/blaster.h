@@ -99,8 +99,32 @@ struct blaster_log {
  *
  * Two programs publish it. This one, the DMA emulator, is version 1. The
  * Multi-device's resident (target/atarist/src/userfw.s, res_api), which
- * plays an OPL3 through the DMA of an STE, Mega STE, TT or Falcon, is
- * version 3, and lays it out by hand: keep the two in step.
+ * plays an OPL3 through the DMA of an STE, Mega STE, TT or Falcon, and
+ * through the YM on any ST, is version 4, and lays it out by hand: keep
+ * the two in step.
+ *
+ * Where it is heard (adlibOpenAs, version 4), the program's choice:
+ *   BLASTER_OUT_DMA     the RP's OPL3, 25 kHz stereo, through the DMA.
+ *   BLASTER_OUT_YM      the OPL's notes on the YM's three square waves:
+ *                       the RP follows the chip's envelopes and pitches,
+ *                       and the ST writes 11 YM registers a hook tick.
+ *                       About 1.5% of an 8 MHz ST; sounds like a chip
+ *                       tune of the music, drums as noise, and its notes
+ *                       land to the hook's 20 ms.
+ *   BLASTER_OUT_STREAM  the RP's OPL3 as mono samples, played through
+ *                       the YM's three volumes from Timer A at hz
+ *                       (2,410-19,820, Timer A's nearest; 0 is 8 kHz).
+ *                       The FM sound, at about 280 cycles a sample on an
+ *                       8 MHz ST: 22% of it at 6 kHz, 28% at 8, 35% at
+ *                       10, 44% at 12.5. Takes Timer A until closed, not
+ *                       Timer D, so the serial port (and COMpad) keep
+ *                       working.
+ *   BLASTER_OUT_AUTO    the DMA where there is one, and the notes where
+ *                       there is not.
+ * adlibOpen is adlibOpenAs(BLASTER_OUT_AUTO, 0). The YM belongs to the
+ * OPL while it is open without DMA: a program's own YM sound clashes
+ * with it, and a stream's interrupt can land between a select and a
+ * write that the program makes below IPL 6 (TOS's own are at IPL 7).
  *
  * Using the OPL: adlibOpen, then adlibWrite as the music driver runs,
  * calling adlibDelay(us) as time passes between its ticks (a 560 Hz
@@ -118,6 +142,12 @@ struct blaster_log {
 #define BLASTER_FLAG_DMA 1    /* STE DMA sound is emulated */
 #define BLASTER_FLAG_OPL2 2   /* adlibWrite reaches an OPL2 */
 #define BLASTER_FLAG_OPL3 4   /* and it is an OPL3: registers $100-$1FF */
+#define BLASTER_FLAG_YM 8     /* adlibOpenAs takes the YM outputs */
+
+#define BLASTER_OUT_AUTO 0
+#define BLASTER_OUT_DMA 1
+#define BLASTER_OUT_YM 2
+#define BLASTER_OUT_STREAM 3
 
 /* What is being heard now, for a visualiser, updated 50 times a second
  * while the device is open. Levels are 0-255 in 3/8 dB steps (16 to a
@@ -151,6 +181,10 @@ struct blaster_api {
   void (*adlibOut)(long port, long val); /* $388-$38B, as on a PC */
   long (*adlibIn)(long port);
   const struct blaster_levels *levels;
+  /* version 4: the rate played at (the YM's notes: 200, a second), or
+   * -1 when already open, -2 when that output is not here (DMA on an ST
+   * without it) */
+  long (*adlibOpenAs)(long out, long hz);
 };
 
 /* userfw.s lays both out by hand (API_*, res_levels), and the RP writes
@@ -160,6 +194,8 @@ struct blaster_api {
 BLASTER_ASSERT(BLASTER_OFFSETOF(struct blaster_api, adlibOpen) == 28, api_open);
 BLASTER_ASSERT(BLASTER_OFFSETOF(struct blaster_api, adlibOut) == 40, api_out);
 BLASTER_ASSERT(BLASTER_OFFSETOF(struct blaster_api, levels) == 48, api_levels);
+BLASTER_ASSERT(BLASTER_OFFSETOF(struct blaster_api, adlibOpenAs) == 52,
+               api_openas);
 #endif
 BLASTER_ASSERT(BLASTER_OFFSETOF(struct blaster_levels, chan) == 8, lv_chan);
 BLASTER_ASSERT(sizeof(struct blaster_levels) == 34, lv_size);

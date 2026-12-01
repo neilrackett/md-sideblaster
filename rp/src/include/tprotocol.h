@@ -201,6 +201,12 @@ static inline void __not_in_flash_func(tprotocol_parse)(
       break;
 
     case PAYLOAD_SIZE_READ:
+      // No frame is this long: a lost sample has put a payload word here.
+      // Look for the next header rather than write past the payload.
+      if (data > (MAX_PROTOCOL_PAYLOAD_SIZE)) {
+        tprotocol_nextTPstep = HEADER_DETECTION;
+        break;
+      }
       tprotocol_transmission.payload_size = data;
     case PAYLOAD_READ_START:
       tprotocol_transmission.bytes_read = 0;

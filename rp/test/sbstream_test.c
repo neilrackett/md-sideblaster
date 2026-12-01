@@ -64,7 +64,7 @@ int main(void)
 
     /* A program at 560 Hz writing one key-on a tick, the hook at 50 Hz
      * sending what it made; the ST's DMA hears 25033/50 frames a tick. */
-    sbstream_reset(&s);
+    sbstream_reset(&s, SOUND_LATENCY);
     for (int hook = 0; hook < 200; hook++) {
         unsigned k = 0;
         first = now;
@@ -108,7 +108,7 @@ int main(void)
     }
 
     /* A program that never calls adlibDelay. */
-    sbstream_reset(&s);
+    sbstream_reset(&s, SOUND_LATENCY);
     heard = 5000;
     for (int hook = 0; hook < 6; hook++) {
         ev[0] = 0x4010;
@@ -121,8 +121,34 @@ int main(void)
         heard = (uint16_t)(heard + 500);
     }
 
+    /* A program that opens, then does something slow (prints, loads)
+     * before its music starts: two of our ticks in which its time stands
+     * still, then its first note, made at the time it opened, and its
+     * ticks from there. The first note must keep its distance from the
+     * second, as SBYM's did not until the clock followed now meanwhile. */
+    sbstream_reset(&s, SOUND_LATENCY);
+    heard = 7000;
+    sbstream_frame(&s, heard, 300, 300, ev, 0, overflow, NULL);
+    heard = (uint16_t)(heard + 500);
+    sbstream_frame(&s, heard, 300, 300, ev, 0, overflow, NULL);
+    for (int k = 0; k < 4; k++) {
+        heard = (uint16_t)(heard + 500);
+        ev[0] = (uint16_t)(0x4020 + k);
+        ev[1] = SBSTREAM_DELAY;
+        ev[2] = 500;
+        sbstream_frame(&s, heard, (uint16_t)(800 + 500 * k),
+                       (uint16_t)(300 + 500 * k), ev, 3, overflow, NULL);
+    }
+    n = drain(pos, word, 10);
+    {
+        int even = n == 4;
+        for (unsigned i = 1; i < n; i++)
+            if ((uint16_t)(pos[i] - pos[i - 1]) != 500) even = 0;
+        check(even, "a slow start: the first note keeps its distance");
+    }
+
     /* A big step back in the clock must not reorder writes. */
-    sbstream_reset(&s);
+    sbstream_reset(&s, SOUND_LATENCY);
     ev[0] = 0xA011;
     sbstream_frame(&s, 1000, 100, 100, ev, 1, overflow, NULL);
     ev[0] = 0xA012;
@@ -133,7 +159,7 @@ int main(void)
 
     /* Bank and reset markers travel in order with the writes; anything
      * else in $00xx is dropped, and so is a delay's count. */
-    sbstream_reset(&s);
+    sbstream_reset(&s, SOUND_LATENCY);
     {
         uint16_t e[] = {SBSTREAM_RESET, SBSTREAM_BANK1, 0x0501, 0x0007,
                         SBSTREAM_DELAY, 0x0010, SBSTREAM_BANK0, 0xB020};
@@ -148,7 +174,7 @@ int main(void)
     }
 
     /* due and until. */
-    sbstream_reset(&s);
+    sbstream_reset(&s, SOUND_LATENCY);
     ev[0] = 0x2001;
     sbstream_frame(&s, 0, 0, 0, ev, 1, overflow, NULL);
     {
@@ -171,7 +197,7 @@ int main(void)
     }
 
     /* A full queue plays everything at once, in order. */
-    sbstream_reset(&s);
+    sbstream_reset(&s, SOUND_LATENCY);
     nOverflowed = 0;
     for (unsigned i = 0; i < SBSTREAM_QUEUE + 10; i++)
         ev[0] = (uint16_t)(0x2000 + i % 256),

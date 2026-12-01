@@ -52,30 +52,31 @@ extern void buserr_entry(void);
 extern uint32_t buserr_old;
 extern long buserr_probe(volatile void *addr);
 
+/* No OPL here: writes go nowhere and status reads as 0, so AdLib
+ * detection fails as it should. */
 static void apiAdlibWrite(long reg, long val) {
-  backend_adlibWrite((uint8_t)reg, (uint8_t)val);
+  (void)reg;
+  (void)val;
 }
 
-static long apiAdlibStatus(void) { return backend_adlibStatus(); }
+static long apiAdlibStatus(void) { return 0; }
 
 static struct blaster_api api = {
     BLASTER_ID,       BLASTER_API_VERSION, BLASTER_BACKEND_SW,
     BLASTER_FLAG_DMA, apiAdlibWrite,       apiAdlibStatus,
-    &blaster_stats,   &blaster_log,  0, 0, 0, 0, 0, 0, /* no OPL: version 1 */
+    &blaster_stats,   &blaster_log,  0, 0, 0, 0, 0, 0, 0, /* no OPL: version 1 */
 };
 
 /* Timer D data for each Rsconf baud rate code, at TOS's /4 prescale. */
 static const uint8_t baudTddr[] = {1,  2,  4,  5,   8,   10,  11,
                                    16, 32, 64, 96, 128, 143, 175};
 
-static uint16_t osVersion;
 static uint8_t serialTddr = 2; /* 9600 baud, TOS's default */
 static uint8_t sndAdded;
 
 static long readOsVersion(void) {
   const uint16_t *os = (const uint16_t *)SYSBASE[2]; /* os_beg */
-  osVersion = os[1];
-  return 0;
+  return os[1];
 }
 
 /* Is a handler with this XBRA id anywhere in the vector's chain? */
@@ -152,8 +153,7 @@ int main(void) {
   say("MD/SideBlaster DMA sound emulator " VERSION "\r\n");
 
   /* Rsconf reports the baud rate only from TOS 1.04 */
-  (void)Supexec(readOsVersion);
-  if (osVersion >= 0x0104) {
+  if (Supexec(readOsVersion) >= 0x0104) {
     long code = Rsconf(-2, -1, -1, -1, -1, -1);
     if (code >= 0 && code < (long)sizeof(baudTddr))
       serialTddr = baudTddr[code];
