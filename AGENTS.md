@@ -284,7 +284,7 @@ Phase 1 of MD/SideBlaster: `BLASTER.PRG`, a standalone AUTO-folder TSR that make
 
 ## MD/SideBlaster OPL3 (`rp/src/sound.c`, `sbstream.c`, `rp/src/opl/`, `userfw.s`)
 
-An OPL3 (and so an OPL2, drums included) for ported games, played by the RP and heard through the DMA of an STE, Mega STE, TT or Falcon, or through the YM of any ST. Programs reach it through the `SBLA` cookie, version 4 (`struct blaster_api` in `target/atarist/blaster/src/blaster.h`, which says how to use it). Everything here is verified in EmuMD only; nothing has run on hardware yet.
+An OPL3 (and so an OPL2, drums included) for ported games, played by the RP and heard through the DMA of an STE, Mega STE, TT or Falcon, or through the YM of any ST. Programs reach it through the `SBLA` cookie, version 4 (`struct blaster_api` in `target/atarist/blaster/src/blaster.h`), by way of `adlib.h` beside it: `adlib_init`, `adlib_open`, `adlib_write`, `adlib_outb`/`adlib_inb` (PC port numbers), `adlib_delay_us` and so on, named so a PC AdLib or Sound Blaster driver switches across in a few lines. Its comment is the porting guide. Most engines write the chip through one function of their own (id's `alOut`, Chocolate Doom's `OPL_WriteRegister`, STDL's `STDL_OplWrite`), which becomes `adlib_write`; raw port code is usually Watcom/MSC `outp`/`inp` or Borland `outportb`/`inportb`, a `#define` each. One file defines `ADLIB_IMPLEMENTATION` before including it. SBTEST, SBEXIT, SBYM and Orb all use it. Everything here is verified in EmuMD only; nothing has run on hardware yet.
 
 - **The chip** is DOSBox's dbopl, in Chocolate Doom's C translation as Omnispeak carries it (`rp/src/opl/`, GPL-2.0-or-later).
   - It replaced emu8950, whose fast renderer had no rhythm mode and no OPL3.
@@ -349,9 +349,9 @@ An OPL3 (and so an OPL2, drums included) for ported games, played by the RP and 
   - **Don't trust timing from a fast-forwarded EmuMD.** `mdfw run --headless` turns fast-forward on. Core 1 is a free host thread that falls behind emulated time, so writes go late, and ROM3 samples can be lost from EmuMD's 4096-entry history. Add `-- --fast-forward off` for real time. `emu/sbtest.sh` is short enough not to mind. `emu/sbymtest.sh` runs in real time: the notes are rendered only 40 ms ahead, and a fast-forwarded ST outruns them.
   - Hatari turns the DMA's start into 30 ms of DC on its output; `sbtest.py` looks past it.
 
-## Orb, an OPL3 demo (`target/atarist/demo/`)
+## Orb, an OPL3 demo (`examples/opl3demo/`)
 
-`ORB.PRG`: an original trance track played through `SBLA`, and a sphere of dots that moves to it, in ST low resolution. `make demo` builds it, after generating the music (`tools/compose.py` → `src/song.h`) and the sphere's tables (`tools/tables.py` → `src/tables.h`) on the host. Both generated headers are kept, so the cross-build needs no Python. Not part of the UF2.
+`OPL3DEMO.TOS`, Orb: an original trance track played through `SBLA`, and a sphere of dots that moves to it, in ST low resolution. It lives with the example games and builds into `examples/` beside them (`make examples`, which mounts the root since the demo includes `adlib.h`). `make demo` builds it alone, after generating the music (`tools/compose.py` → `src/song.h`) and the sphere's tables (`tools/tables.py` → `src/tables.h`) on the host. Both generated headers are kept, so the cross-build needs no Python. Not part of the UF2.
 
 - **The music** is 64 bars at 125 BPM in A minor (Am F C G), arranged as intro, build, drop, breakdown, second drop and outro.
   - It's written as notes in `compose.py`, which turns each bar into a register stream; identical bars are stored once.
@@ -368,6 +368,7 @@ An OPL3 (and so an OPL2, drums included) for ported games, played by the RP and 
 - **What moves it:** the `SBLA` levels, mapped through ranges measured from this music (`ORBLV.PRG`, built with `-DLEVELS`, prints them).
   - The bass drives the radius and the big waves, the mids the middle wave, and the treble the ripples and the dust.
   - The beat drives the flash, and the channel envelopes drive the 18 meters.
+- **Where it is heard:** the DMA where there is one (`adlib_open_as(ADLIB_OUT_DMA, 0)`); on a plain ST, which has none, the OPL3 as an 8 kHz sample stream through the YM (`ADLIB_OUT_STREAM`), not the notes. The stream costs about 28% of an 8 MHz ST, so Orb draws fewer frames there.
 - **Speed in EmuMD:** about 26 frames a second on an 8 MHz STE (two VBLs a frame), and 33 on a Mega STE (two frames in three VBLs).
   - On a Mega STE, Orb sets 16 MHz and the cache (`$FFFF8E21` = 3) and puts it back on exit. TOS left it at 8 MHz, as fast as an STE.
   - SBTEST passes on a TT under TOS 3.06 too.
@@ -389,7 +390,7 @@ An OPL3 (and so an OPL2, drums included) for ported games, played by the RP and 
   - An MFP interrupt held off by the resident's hook (a big frame sent inside Timer C) can lose a Timer B band, so nothing that has to stay put lives in a raster colour.
 - **Profiling:** Hatari's profiler on a running EmuMD.
   1. `--parse` a file holding `b ($4ba).l > N :once :trace :file start.ini`, where `start.ini` turns `profile on` and sets a later breakpoint whose file runs `profile cycles 80`. Breakpoints need `:trace`, or Hatari waits at its debugger prompt, and absolute paths.
-  2. `dist/ORB.map` maps the addresses: a runtime address is the text start plus (map − `$E4`).
+  2. `dist/OPL3DEMO.map` maps the addresses: a runtime address is the text start plus (map − `$E4`).
 
 ## Troubleshooting
 

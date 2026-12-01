@@ -18,7 +18,8 @@
 #include <stdint.h>
 
 #include "../../../../rp/src/include/sound.h"
-#include "../src/blaster.h"
+#define ADLIB_IMPLEMENTATION /* each test is one file */
+#include "../src/adlib.h"
 
 /* the RP's sound header, as the ST sees it */
 #define SB_HEADER ((volatile uint16_t *)(0xFA0000UL + SOUND_HEADER_OFFSET))
@@ -26,7 +27,6 @@
 #define P_COOKIES (*(uint32_t *volatile *)0x5A0)
 
 static int failures;
-static const struct blaster_api *api;
 
 static inline void say(const char *s) { (void)Cconws(s); }
 
@@ -82,7 +82,7 @@ static uint16_t lastSeq;
 static int seqMoves, maxLevel, maxBeat, maxChan0, maxBass, maxTreble;
 
 static inline void watch(void) {
-  const struct blaster_levels *l = api->levels;
+  const struct blaster_levels *l = adlib_levels();
   uint16_t seq = l->seq;
 
   if (seq != lastSeq) {
@@ -98,13 +98,13 @@ static inline void watch(void) {
 
 /* ---- playing ------------------------------------------------------- */
 
-static inline void w(int reg, int val) { api->adlibWrite(reg, val); }
+static inline void w(int reg, int val) { adlib_write(reg, val); }
 
 /* n VBLs of music time: wait for each, and say it has passed. */
 static inline void ticks(int n) {
   while (n-- > 0) {
     Vsync();
-    api->adlibDelay(20000);
+    adlib_delay_us(20000);
     watch();
   }
 }

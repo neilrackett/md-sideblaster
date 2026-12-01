@@ -53,7 +53,7 @@ Run all of these after any change:
 | `make emu-sbtest` | the OPL3 end to end in EmuMD (`emu/sbtest.sh`): detection, timing, stereo, drums, levels, exit without closing |
 | `make emu-sbymtest` | the OPL on a plain ST in EmuMD, in real time (`emu/sbymtest.sh`): notes, an 8 kHz stream, the serial port left alone, the CPU bench; `TOS=…/tos104uk.img` for a TOS with no jar |
 | `make emu-test` | pads and rumble end to end in EmuMD |
-| `make demo` | Orb (`ORB.PRG`) and its levels printer (`ORBLV.PRG`) |
+| `make demo` | Orb (`OPL3DEMO.TOS`) and its levels printer (`ORBLV.PRG`) |
 | `cd target/atarist && STCMD_NO_TTY=1 ./build.sh $PWD all` | rebuilds the cartridge and `target_firmware.h` |
 | `SKIP_VERSION_BUMP=1 ./build.sh pico_w debug <uuid>` | the device UF2, without bumping `version.txt` |
 
@@ -149,7 +149,7 @@ ESC to the desktop, then:
      open.
    - The load is the number that matters. EmuMD runs core 1 as a host
      thread, so it can't measure it.
-2. **ORB.PRG:**
+2. **OPL3DEMO.TOS (Orb):**
    - Does the music play cleanly for the whole song?
    - Watch the UART for `sound: closed` (a dropped stream).
    - ORBLV.PRG prints `late`, `bad` and `opens` from the RP's header.

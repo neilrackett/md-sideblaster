@@ -7,10 +7,13 @@
  * File: main.c
  * Description: Orb, an OPL3 music demo for MD/SideBlaster: an original
  * trance track played by the Multi-device's RP2040, and a sphere of dots
- * that moves to it, on an STE, Mega STE, TT or Falcon in low resolution.
+ * that moves to it, in low resolution. An STE, Mega STE, TT or Falcon
+ * hears it through its DMA; a plain ST as an 8 kHz sample stream through
+ * its YM.
  *
  * The music is a register stream (song.h, from tools/compose.py) that
- * the VBL plays through the SBLA cookie's adlibWrite and adlibDelay. The
+ * the VBL plays through MD/SideBlaster's adlib.h: writes, and the time
+ * between them. The
  * sphere follows the SBLA levels, which say what is being heard rather
  * than what was just written, so the picture keeps time with the sound
  * the RP is playing 120 ms behind the writes.
@@ -38,7 +41,8 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "../../blaster/src/blaster.h"
+#define ADLIB_IMPLEMENTATION
+#include "../../../target/atarist/blaster/src/adlib.h"
 #include "player.h"
 #include "tables.h"
 
@@ -116,8 +120,6 @@ extern uint16_t vbl_ste;
 extern uint16_t vbl_tt;
 extern uint16_t *vbl_ttpal;
 
-static const struct blaster_api *api;
-static uint32_t sbla, mch;
 
 /* ---- the music, from the VBL ---------------------------------------- */
 
@@ -132,31 +134,24 @@ void music_tick(void) {
   lastHz = now;
   if (!playing) return;
   if (d > 20) d = 20; /* after a stall, carry on rather than rush */
-  player_run(&pl, d * 20, api->adlibWrite, api->adlibDelay);
+  player_run(&pl, d * 20, adlib_api->adlibWrite, adlib_api->adlibDelay);
 }
 
 static void say(const char *s) { (void)Cconws(s); }
 
-static long findCookies(void) {
-  uint32_t *c = P_COOKIES;
-
-  for (; c && c[0]; c += 2) {
-    if (c[0] == BLASTER_ID) sbla = c[1];
-    if (c[0] == 0x5F4D4348UL) mch = c[1]; /* '_MCH' */
-  }
-  return 0;
-}
-
 static int musicStart(void) {
-  (void)Supexec(findCookies);
-  api = (const struct blaster_api *)sbla;
-  if (!api || api->version < 3 || !(api->flags & BLASTER_FLAG_OPL3) ||
-      !api->levels) {
-    say("Orb needs MD/SideBlaster's OPL3: a Multi-device running it,\r\n"
-        "on a machine with DMA sound.\r\n");
+  long r;
+
+  if (!adlib_init() || !(adlib_api->flags & BLASTER_FLAG_OPL3)) {
+    say("Orb needs MD/SideBlaster's OPL3: a Multi-device running it.\r\n");
     return 0;
   }
-  if (api->adlibOpen() != 0) {
+  /* The DMA where there is one. A plain ST has none: the OPL3's own
+   * sound as an 8 kHz stream through its YM, rather than the notes,
+   * for about 28% of the CPU. */
+  r = adlib_open_as(ADLIB_OUT_DMA, 0);
+  if (r == -2) r = adlib_open_as(ADLIB_OUT_STREAM, 8000);
+  if (r <= 0) {
     say("Orb: the OPL3 would not open.\r\n");
     return 0;
   }
@@ -203,7 +198,7 @@ int main(void) {
   (void)Supexec(tickNow);
   (void)Supexec(hookVbl);
   for (i = 0; i < 80; i++) {
-    const struct blaster_levels *l = api->levels;
+    const struct blaster_levels *l = adlib_levels();
     for (b = 0; b < 25; b++) Vsync();
     say("LV ");
     putNum(l->level);
@@ -225,12 +220,22 @@ int main(void) {
   }
   playing = 0;
   (void)Supexec(unhookVbl);
-  api->adlibClose();
+  adlib_close();
   say("LEVELS-DONE\r\n");
   return 0;
 }
 
 #else
+
+static uint32_t mch; /* _MCH */
+
+static long findCookies(void) {
+  uint32_t *c = P_COOKIES;
+
+  for (; c && c[0]; c += 2)
+    if (c[0] == 0x5F4D4348UL) mch = c[1]; /* '_MCH' */
+  return 0;
+}
 
 /* ---- the picture ----------------------------------------------------- */
 
@@ -661,7 +666,7 @@ int main(void) {
   a.ndust = DUST;
 
   while (!Cconis()) {
-    const struct blaster_levels *l = api->levels;
+    const struct blaster_levels *l = adlib_levels();
     uint32_t now = lastHz;
     uint16_t dt = (uint16_t)(now - lastT > 20 ? 20 : now - lastT);
     uint16_t bass, mid, treble, level, beat, extra;
@@ -758,7 +763,7 @@ int main(void) {
   (void)Supexec(uninstall);
   Setscreen(oldLog, oldPhys, oldRez);
   __asm__ volatile(".word 0xA009" ::: "d0", "d1", "d2", "a0", "a1", "a2", "cc");
-  api->adlibClose();
+  adlib_close();
   Mfree(mem);
   if (ttMem) Mfree(ttMem);
   return 0;

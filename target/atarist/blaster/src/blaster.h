@@ -94,8 +94,10 @@ struct blaster_log {
   struct blaster_logent ent[BLASTER_LOG_SIZE];
 };
 
-/* The 'SBLA' cookie points at this. Arguments are longs, on the stack
- * (gcc's default ABI): a caller built with -mshort must widen them.
+/* The 'SBLA' cookie points at this. A program uses it through adlib.h,
+ * which finds the cookie and names each call for what it replaces on a
+ * PC. Arguments are longs, on the stack (gcc's default ABI): adlib.h
+ * widens them, so a caller built with -mshort need not.
  *
  * Two programs publish it. This one, the DMA emulator, is version 1. The
  * Multi-device's resident (target/atarist/src/userfw.s, res_api), which

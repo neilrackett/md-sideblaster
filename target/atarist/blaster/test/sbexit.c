@@ -14,41 +14,27 @@
 #include <mint/osbind.h>
 #include <stdint.h>
 
-#include "../src/blaster.h"
-
-#define P_COOKIES (*(uint32_t *volatile *)0x5A0)
-
-static uint32_t sbla;
-
-static long findCookie(void) {
-  uint32_t *c = P_COOKIES;
-
-  for (; c && c[0]; c += 2)
-    if (c[0] == BLASTER_ID) sbla = c[1];
-  return 0;
-}
+#define ADLIB_IMPLEMENTATION
+#include "../src/adlib.h"
 
 int main(void) {
-  const struct blaster_api *api;
   int i;
 
-  (void)Supexec(findCookie);
-  api = (const struct blaster_api *)sbla;
-  if (!api || api->version < 3 || api->adlibOpen() != 0) {
+  if (!adlib_init() || adlib_open() != 0) {
     (void)Cconws("SBEXIT: no MD/SideBlaster OPL3\r\n");
     return 1;
   }
-  api->adlibWrite(0x20, 0x21);
-  api->adlibWrite(0x23, 0x21);
-  api->adlibWrite(0x40, 0x3F);
-  api->adlibWrite(0x43, 0x06);
-  api->adlibWrite(0x60, 0xF0);
-  api->adlibWrite(0x63, 0xF0);
-  api->adlibWrite(0xA0, 0x44);
-  api->adlibWrite(0xB0, 0x32); /* key on, about 330 Hz, and held */
+  adlib_write(0x20, 0x21);
+  adlib_write(0x23, 0x21);
+  adlib_write(0x40, 0x3F);
+  adlib_write(0x43, 0x06);
+  adlib_write(0x60, 0xF0);
+  adlib_write(0x63, 0xF0);
+  adlib_write(0xA0, 0x44);
+  adlib_write(0xB0, 0x32); /* key on, about 330 Hz, and held */
   for (i = 0; i < 25; i++) {
     Vsync();
-    api->adlibDelay(20000);
+    adlib_delay_us(20000);
   }
   (void)Cconws("SBEXIT: leaving it open\r\n");
   return 0;

@@ -120,9 +120,8 @@ int main(void) {
                                       "a 12.5 kHz stream"};
   int i;
 
-  api = (const struct blaster_api *)cookie(BLASTER_ID);
-  if (!api || api->version < 4 || !(api->flags & BLASTER_FLAG_YM) ||
-      !api->adlibOpenAs) {
+  if (!adlib_init() || adlib_api->version < 4 ||
+      !(adlib_api->flags & BLASTER_FLAG_YM)) {
     say("SBYM: no MD/SideBlaster YM output (SBLA version 4)\r\n");
     say("SBYM-DONE 1\r\n");
     return 1;
@@ -135,29 +134,29 @@ int main(void) {
   for (i = 0; i < 10; i++) Vsync();
   check(ymQuiet(), "a program that ends without closing is closed");
 
-  check(api->adlibOpenAs(BLASTER_OUT_DMA, 0) == -2,
+  check(adlib_open_as(BLASTER_OUT_DMA, 0) == -2,
         "the DMA is refused where there is none");
 
   /* the OPL's notes on the YM */
-  r = api->adlibOpenAs(BLASTER_OUT_YM, 0);
+  r = adlib_open_as(BLASTER_OUT_YM, 0);
   check(r == 200, "notes: 200 register sets a second");
-  check(api->adlibOpenAs(BLASTER_OUT_YM, 0) == -1, "and only one session");
-  lastSeq = api->levels->seq;
+  check(adlib_open_as(BLASTER_OUT_YM, 0) == -1, "and only one session");
+  lastSeq = adlib_levels()->seq;
   music();
-  api->adlibClose();
+  adlib_close();
   check(seqMoves > 100 && maxChan0 > 150, "the levels follow the notes");
   for (i = 0; i < 25; i++) Vsync();
   check(ymQuiet(), "closing leaves the YM silent");
 
   /* the OPL's samples, through the YM from Timer A */
   busy = serial();
-  r = api->adlibOpenAs(BLASTER_OUT_STREAM, 8000);
+  r = adlib_open_as(BLASTER_OUT_STREAM, 8000);
   say("SBYM: an 8 kHz stream plays at ");
   sayDec(r);
   say(" Hz\r\n");
   check(r == 614400L / 77, "a stream: Timer A's nearest rate");
   seqMoves = maxChan0 = 0;
-  lastSeq = api->levels->seq;
+  lastSeq = adlib_levels()->seq;
   music();
   sine(0, 0);
   keyOn(0, 0, HIGH);
@@ -165,7 +164,7 @@ int main(void) {
   keyOff(0, 0, HIGH);
   ticks(15);
   check(serial() == busy, "and the serial port's Timer D is left alone");
-  api->adlibClose();
+  adlib_close();
   check(seqMoves > 100 && maxChan0 > 150, "the levels follow the stream");
   for (i = 0; i < 25; i++) Vsync();
   check(ymQuiet(), "closing leaves the YM silent");
@@ -177,17 +176,17 @@ int main(void) {
   say("SBYM: idle, ");
   sayDec(idle);
   say(" loops in a second\r\n");
-  if (api->adlibOpenAs(BLASTER_OUT_YM, 0) == 200) {
+  if (adlib_open_as(BLASTER_OUT_YM, 0) == 200) {
     sine(0, 0);
     keyOn(0, 0, A4);
     busy = bench();
-    api->adlibClose();
+    adlib_close();
     sayCost("notes", idle, busy);
   }
   for (i = 0; i < 4; i++) {
-    if (api->adlibOpenAs(BLASTER_OUT_STREAM, rates[i]) <= 0) continue;
+    if (adlib_open_as(BLASTER_OUT_STREAM, rates[i]) <= 0) continue;
     busy = bench();
-    api->adlibClose();
+    adlib_close();
     sayCost(names[i], idle, busy);
   }
 

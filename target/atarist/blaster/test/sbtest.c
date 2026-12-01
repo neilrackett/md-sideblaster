@@ -39,9 +39,7 @@ int main(void) {
   long s1, s2;
   int i;
 
-  api = (const struct blaster_api *)cookie(BLASTER_ID);
-  if (!api || api->version < 3 || !(api->flags & BLASTER_FLAG_OPL3) ||
-      !api->adlibOpen || !api->adlibOut || !api->levels) {
+  if (!adlib_init() || !(adlib_api->flags & BLASTER_FLAG_OPL3)) {
     say("SBTEST: no MD/SideBlaster OPL3 (SBLA version 3)\r\n");
     say("SBTEST-DONE 1\r\n");
     return 1;
@@ -55,30 +53,30 @@ int main(void) {
   check((dmaCtrl & 1) == 0, "a program that ends without closing is closed");
 
   /* AdLib detection, as the games do it, through the port shim. */
-  api->adlibOut(0x388, 4);
-  api->adlibOut(0x389, 0x60);
-  api->adlibOut(0x388, 4);
-  api->adlibOut(0x389, 0x80);
-  s1 = api->adlibIn(0x388);
-  api->adlibOut(0x388, 2);
-  api->adlibOut(0x389, 0xFF);
-  api->adlibOut(0x388, 4);
-  api->adlibOut(0x389, 0x21);
-  s2 = api->adlibIn(0x388);
-  api->adlibOut(0x388, 4);
-  api->adlibOut(0x389, 0x60);
-  api->adlibOut(0x388, 4);
-  api->adlibOut(0x389, 0x80);
+  adlib_outb(0x388, 4);
+  adlib_outb(0x389, 0x60);
+  adlib_outb(0x388, 4);
+  adlib_outb(0x389, 0x80);
+  s1 = adlib_inb(0x388);
+  adlib_outb(0x388, 2);
+  adlib_outb(0x389, 0xFF);
+  adlib_outb(0x388, 4);
+  adlib_outb(0x389, 0x21);
+  s2 = adlib_inb(0x388);
+  adlib_outb(0x388, 4);
+  adlib_outb(0x389, 0x60);
+  adlib_outb(0x388, 4);
+  adlib_outb(0x389, 0x80);
   check((s1 & 0xE0) == 0 && (s2 & 0xE0) == 0xC0, "AdLib detection finds it");
   check((s2 & 0x06) == 0, "and the status says OPL3");
-  check(api->adlibStatus() == 0, "an IRQ reset clears the status");
+  check(adlib_status() == 0, "an IRQ reset clears the status");
 
-  if (api->adlibOpen() != 0) {
+  if (adlib_open() != 0) {
     check(0, "open");
     say("SBTEST-DONE 1\r\n");
     return 1;
   }
-  lastSeq = api->levels->seq;
+  lastSeq = adlib_levels()->seq;
 
   /* OPL2: the NEW bit is clear after open, so this is mono, both sides */
   w(0x01, 0x20);
@@ -123,7 +121,7 @@ int main(void) {
   check(maxLevel > 100 && maxChan0 > 150, "and show the notes");
   check(maxBeat > 100, "and the bass drum as a beat");
 
-  api->adlibClose();
+  adlib_close();
   say("SBTEST: core 1 load ");
   sayDec(SB_HEADER[SOUND_HDR_LOAD]);
   say(" per mille, peak ");

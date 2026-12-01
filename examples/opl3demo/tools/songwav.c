@@ -9,8 +9,8 @@
  * the RP's rate and scaling, to check it before it reaches an ST: a WAV
  * of exactly what the ST's DMA would play, and how much of it clips.
  *
- *   cc -O2 -I../src -I../../../../rp/src/opl songwav.c ../src/player.c \
- *       ../../../../rp/src/opl/dbopl.c -lm -o songwav
+ *   cc -O2 -I../src -I../../../rp/src/opl songwav.c ../src/player.c \
+ *       ../../../rp/src/opl/dbopl.c -lm -o songwav
  *   ./songwav out.wav [seconds]
  */
 

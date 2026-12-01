@@ -23,10 +23,12 @@ debug:
 	@echo "Using APP_UUID_KEY: $(APP_UUID_KEY_RESOLVED)"
 	./build.sh pico_w debug "$(APP_UUID_KEY_RESOLVED)"
 
-## Build all example games (requires atarist-toolkit-docker / stcmd)
+## Build all example games and the OPL3 demo (requires
+## atarist-toolkit-docker / stcmd). The root is mounted: the demo includes
+## the OPL's header from target/atarist/blaster.
 .PHONY: examples
 examples:
-	cd examples && stcmd make
+	ST_WORKING_FOLDER=$(CURDIR) stcmd make -C examples
 
 ## make emu: run it in Hatari on this computer (emu/emu.mk)
 include emu/emu.mk
@@ -41,9 +43,9 @@ blaster:
 ## generated on the host, then the program is built like BLASTER.PRG.
 .PHONY: demo
 demo:
-	python3 target/atarist/demo/tools/compose.py target/atarist/demo/src/song.h
-	python3 target/atarist/demo/tools/tables.py target/atarist/demo/src/tables.h
-	ST_WORKING_FOLDER=$(CURDIR) stcmd make -C target/atarist/demo
+	python3 examples/opl3demo/tools/compose.py examples/opl3demo/src/song.h
+	python3 examples/opl3demo/tools/tables.py examples/opl3demo/src/tables.h
+	ST_WORKING_FOLDER=$(CURDIR) stcmd make -C examples/opl3demo
 
 ## Test it: host tests, then DMATEST under Hatari on ST and STE
 .PHONY: blaster-test
