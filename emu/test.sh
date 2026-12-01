@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Neil Rackett
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# MD/Sidepad in Hatari, with EmuMD (emu/emumd), the whole way: the real
+# MD/SideBlaster in Hatari, with EmuMD (emu/emumd), the whole way: the real
 # firmware, controller.c included, with emu/test/pads.txt playing the
 # controllers through EmuMD's Bluetooth stand-in. Player 1 connecting
 # starts the auto-exit, so the firmware leaves the terminal by itself and
@@ -12,7 +12,7 @@
 # reached the controllers.
 #
 # There is no harddrive, because a GEMDOS drive takes the first 1 KB of
-# the cartridge, where MD/Sidepad's boot code lives. Needs stcmd, mtools
+# the cartridge, where MD/SideBlaster's boot code lives. Needs stcmd, mtools
 # (mformat, mmd, mcopy), libslirp and python3.
 #
 #   emu/test.sh          (MDFW=.../tools/mdfw for another EmuMD)

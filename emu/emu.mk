@@ -5,7 +5,7 @@
 # that changing it is an emulator-only change, which CI does not build or
 # release (paths-ignore in .github/workflows).
 
-## Build MD/Sidepad for this computer and run it in Hatari with EmuMD,
+## Build MD/SideBlaster for this computer and run it in Hatari with EmuMD,
 ## controllers played from PADS (default emu/pads.txt). TOS= a TOS image
 ## (default: EmuMD's EmuTOS); EMUMD= another EmuMD checkout.
 EMUMD ?= emu/emumd

@@ -5,7 +5,7 @@
 
 /**
  * File: xpadtest.c
- * Description: MD/Sidepad's Xpad block, read back on an emulated ST.
+ * Description: MD/SideBlaster's Xpad block, read back on an emulated ST.
  *
  * Run from A:\AUTO by emu/test.sh, once the firmware has left the
  * terminal, with emu/test/pads.txt playing the controllers through
@@ -56,7 +56,7 @@ int main(void)
     XPAD_PAD p;
     int i;
 
-    printf("XPADTEST MD/Sidepad under EmuMD\r\n");
+    printf("XPADTEST MD/SideBlaster under EmuMD\r\n");
     check(x != NULL, "found the XPAD cookie");
     if (x == NULL)
     {

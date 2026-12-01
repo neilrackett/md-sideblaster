@@ -240,7 +240,7 @@ static uint32_t buttonsFrom(const controller_state_t *st)
 
 static void writeProvider(void)
 {
-  const char *name = "MD/Sidepad " RELEASE_VERSION;
+  const char *name = "MD/SideBlaster " RELEASE_VERSION;
   uint32_t i;
 
   for (i = 0; i < XPADSTATE_PROVIDER_SIZE; i++)

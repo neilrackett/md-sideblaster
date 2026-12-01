@@ -1,4 +1,4 @@
-# AGENTS.md — MD/Sidepad
+# AGENTS.md — MD/SideBlaster
 
 Guidance for any agent (Claude Code, etc.) working in this repo. `CLAUDE.md` just imports this file.
 
@@ -8,7 +8,7 @@ See also: `programming.md` (full shared-region table and budget rules), `README.
 
 Template-derived **Sidecartridge Multi-device microfirmware app** targeting Atari ST / STE / MegaST(E). Each "app" is a UF2 image that runs on a Raspberry Pi Pico (RP2040) plugged into the Multi-device cartridge slot, emulating a ROM cartridge for the Atari while also handling networking, SD card I/O, and config. Public build/usage docs: <https://docs.sidecartridge.com/sidecartridge-multidevice/programming/>.
 
-**MD/Sidepad** pairs up to four Bluetooth gamepads with the Atari ST, injects the first as **joystick 1** (optionally right-stick-as-mouse) and publishes all four, with rumble, as an Xpad block. The BLE host is Bluepad32 on the Pico W's CYW43 chip; WiFi is stripped because it shares that chip. UUID `7795c766-c5a8-4607-bc7d-01c55e03d300`; **`pico_w`-only** (CYW43 required for BLE).
+**MD/SideBlaster** pairs up to four Bluetooth gamepads with the Atari ST, injects the first as **joystick 1** (optionally right-stick-as-mouse) and publishes all four, with rumble, as an Xpad block. The BLE host is Bluepad32 on the Pico W's CYW43 chip; WiFi is stripped because it shares that chip. UUID `7795c766-c5a8-4607-bc7d-01c55e03d300`; **`pico_w`-only** (CYW43 required for BLE).
 
 ## Environment setup
 
@@ -28,7 +28,7 @@ Template-derived **Sidecartridge Multi-device microfirmware app** targeting Atar
 Top-level build is driven by `build.sh` in the repo root:
 
 ```bash
-# <board_type> = pico | pico_w | sidecartos_16mb   (MD/Sidepad is pico_w only)
+# <board_type> = pico | pico_w | sidecartos_16mb   (MD/SideBlaster is pico_w only)
 # <build_type> = debug | release   (note: always compiled as MinSizeRel — see below)
 # <app_uuid_key> = UUID4 identifying this app, must match desc/app.json
 ./build.sh pico_w release 7795c766-c5a8-4607-bc7d-01c55e03d300
@@ -166,12 +166,12 @@ must. A Malloc failure still publishes the window itself.
   Timer C (ETV mode) without chaining freezes the pads. STDL chains both.
 - The copy is 48 bytes, made at most once per RP commit (every 20 ms).
 
-## MD/Sidepad specifics
+## MD/SideBlaster specifics
 
 The pieces below are hard-won and non-obvious — read before touching the command path, joystick injection, or the booster/desktop exits.
 
 ### Keymap (single-key, `sidepadInputCb`)
-`ESC` = exit to GEM desktop (installs the joystick hook on the way out), `R` = reset: disconnect every pad and forget every bond (new pads can pair at any time without it; it was `P` for Pair before pairing became always open), `M` = toggle right-stick-as-mouse, `J` = toggle joystick injection, `X` = toggle Xpad (block + cookie), **`H` = toggle VBL (`$70`) / ETV (`$400`) hook mode**, `B` = exit to Booster (full chip reset). The dedicated ST **Help** key toggles a help screen; it carries no useful ASCII, so `sidepadInputCb` dispatches it from the scan code (`SCAN_HELP = 0x62`) in bits 16–23 of the keystroke payload (`TERM_KEYBOARD_SCAN_MASK`). The template terminal is **line-based** (`term_command_cb` buffers until Enter), so MD/Sidepad registers its **own** `chandler_addCB(sidepadInputCb)` to act on the first keypress. `APP_TERMINAL_START` = ESC, `APP_TERMINAL_KEYSTROKE` = any other key. `H`/`M`/`J`/`X` persist via per-app config (`ACONFIG_PARAM_HOOK` / `ACONFIG_PARAM_MOUSE` / `ACONFIG_PARAM_JOYSTICK` / `ACONFIG_PARAM_XPAD`; joystick and Xpad default on when the key is absent), saved in `exitToGemDesktop`.
+`ESC` = exit to GEM desktop (installs the joystick hook on the way out), `R` = reset: disconnect every pad and forget every bond (new pads can pair at any time without it; it was `P` for Pair before pairing became always open), `M` = toggle right-stick-as-mouse, `J` = toggle joystick injection, `X` = toggle Xpad (block + cookie), **`H` = toggle VBL (`$70`) / ETV (`$400`) hook mode**, `B` = exit to Booster (full chip reset). The dedicated ST **Help** key toggles a help screen; it carries no useful ASCII, so `sidepadInputCb` dispatches it from the scan code (`SCAN_HELP = 0x62`) in bits 16–23 of the keystroke payload (`TERM_KEYBOARD_SCAN_MASK`). The template terminal is **line-based** (`term_command_cb` buffers until Enter), so MD/SideBlaster registers its **own** `chandler_addCB(sidepadInputCb)` to act on the first keypress. `APP_TERMINAL_START` = ESC, `APP_TERMINAL_KEYSTROKE` = any other key. `H`/`M`/`J`/`X` persist via per-app config (`ACONFIG_PARAM_HOOK` / `ACONFIG_PARAM_MOUSE` / `ACONFIG_PARAM_JOYSTICK` / `ACONFIG_PARAM_XPAD`; joystick and Xpad default on when the key is absent), saved in `exitToGemDesktop`.
 
 ### A resent key is one keypress (`sidepadInputCb`)
 `send_sync` resends a command that has not been answered when its timeout runs out (`CMD_RETRIES_COUNT`), and `COMMAND_TIMEOUT` is a **loop count**: about 340 ms on an 8 MHz ST, but about 50 ms on a TT, which is no longer than the app loop's `SLEEP_LOOP_MS`. chandler ignores a resend that arrives while the original is still pending, but it answers only after the callbacks return, and `M`/`J`/`X`/`H` redraw the whole screen inside the callback. A resend landing in that window was read as a new command on the next pass, so **on a TT a toggle flipped and flipped straight back**. `sidepadInputCb` now drops a terminal command whose token is the last one's: a resend reads the same `RANDOM_TOKEN_SEED` as the original, and the answer is what changes it, so a new keypress never matches. Only for `APP_TERMINAL_START`/`APP_TERMINAL_KEYSTROKE`: the resident's Xpad commands all send token 0. Reproduced in EmuMD on `--machine tt` with TOS 3.06 by sleeping 40 ms in the callback (5 presses of `J`, 8 toggles; 5 with the guard; an STE never resends). Anything new and not idempotent that the ST sends with `send_sync` needs the same care.
@@ -190,14 +190,14 @@ The pieces below are hard-won and non-obvious — read before touching the comma
 - The full copy is 8000 words through a `rol.w #8` byte swap. That is about 64 ms on an 8 MHz ST, so the terminal redraws at about 15 Hz, which is faster than the RP's 100 ms UI refresh.
 - `renderControllerScreen`'s buffers (`currentLines`, `updates`, 4 KB) are **static**: at 80 columns they are about 6 KB, too much for core 0's 4 KB stack. That is safe because a refresh never runs inside another.
 - **TT speaker:** on a TT (`_MCH` high word 2) `main.s` switches the internal speaker off while the terminal is shown, and `speaker_restore` puts it back in `boot_gem` and before `.reset`, as the Booster's own screen does (`rp2-booster-bootloader`, `term/atarist/src/main.s`). Setting bit 6 of the YM's port A is off; TOS leaves it clear. It goes through XBIOS `Giaccess`/`Ongibit`/`Offgibit`, only ever touches that bit, and does nothing if TOS already had it off or on a warm reset that skips the terminal (`speaker_was_on` stays clear). Hatari does not emulate the speaker; `--trace psg_write` shows the bit.
-- `main.s` uses about 1996 of its 2048 bytes. `inc/sidecart_functions.s` still carries `detect_hw`, `get_tos_version` and `send_sync_write_command_to_sidecart`, which nothing here calls: several hundred bytes to take back if it runs out.
+- `main.s` uses 2008 of its 2048 bytes (v2.0.0, after the rename to MD/SideBlaster lengthened its banners). `inc/sidecart_functions.s` still carries `detect_hw`, `get_tos_version` and `send_sync_write_command_to_sidecart`, which nothing here calls: several hundred bytes to take back if it runs out.
 - `make emu` shows colour; add `-- --monitor mono` to `mdfw run` for mono.
 
 ### Multiple pads (`controller.c`, `xpadstate.c`)
 - A pad's **slot is its Bluepad32 device index**: the first free one when it connects, kept while it stays connected. `CONFIG_BLUEPAD32_MAX_DEVICES` (`rp/src/bt/sdkconfig.h`), `CONTROLLER_MAX_PADS` and `XPADSTATE_PAD_COUNT` are all 4 and asserted equal. **Slot 0 alone** is joystick 1 and the mouse (`controller_getState()` is slot 0, so the injection, banner, auto-exit and visualiser code reads only it); every slot is an Xpad pad, and `xpadstate_publish()` writes all four every commit so no slot is ever two commits old. `pad_count` is immutable for a published block, so empty slots are there from the start as `XPAD_TYPE_NONE`.
 - Pairing is always open: Bluepad32 scans from `on_init_complete` and never stops, so a pad in pairing mode joins whenever a slot is free, desktop included. `R` (Reset) disconnects every slot and deletes all keys.
 - On ready, a pad's player LEDs are set to `1 << slot` where the driver has them.
-- `X` (Xpad off) stays, deliberately, even though pads 2-4 and rumble only reach games through Xpad: with it off, MD/Sidepad leaves the cookie alone, so another Xpad provider (COMpad, atarist-xpad's example drivers) can own it. That is how those get tested on an ST with the Multi-device fitted. Don't remove it as redundant.
+- `X` (Xpad off) stays, deliberately, even though pads 2-4 and rumble only reach games through Xpad: with it off, MD/SideBlaster leaves the cookie alone, so another Xpad provider (COMpad, atarist-xpad's example drivers) can own it. That is how those get tested on an ST with the Multi-device fitted. Don't remove it as redundant.
 - `MAX_NR_L2CAP_CHANNELS` is 10, not the 6 Bluepad32's example ships: a Classic HID pad holds two channels, so 6 only fits three Classic pads.
 - **RAM:** `g_devices` is ~23 KB for four devices. `.bss` now ends at `0x20027574`, ~35 KB below `ROM_IN_RAM` (was ~53 KB). The heap may legally grow into the cartridge mirror (see the `__StackLimit` caveat), so watch heap use.
 - **Unverified risk:** BTstack's link-key TLV defaults to `PICO_FLASH_BANK_STORAGE_OFFSET` = the last 8 KB of flash (`0x101FE000`), which is exactly `GLOBAL_LOOKUP_FLASH` + `GLOBAL_CONFIG_FLASH` in `memmap_rp.ld`. Nothing overrides it. More bonds mean more writes there. After pairing four pads, power-cycle and check the app still boots; if not, the likely fix is a `PICO_FLASH_BANK_STORAGE_OFFSET` in an unused region, but decide that deliberately.
@@ -351,7 +351,7 @@ An OPL3 (and so an OPL2, drums included) for ported games, played by the RP and 
 
 ## Orb, an OPL3 demo (`examples/opl3demo/`)
 
-`OPL3DEMO.TOS`, Orb: an original trance track played through `SBLA`, and a sphere of dots that moves to it, in ST low resolution. It lives with the example games and builds into `examples/` beside them (`make examples`, which mounts the root since the demo includes `adlib.h`). `make demo` builds it alone, after generating the music (`tools/compose.py` → `src/song.h`) and the sphere's tables (`tools/tables.py` → `src/tables.h`) on the host. Both generated headers are kept, so the cross-build needs no Python. Not part of the UF2.
+`OPL3DEMO.TOS`, Orb: an original trance track played through `SBLA`, and a sphere of dots that moves to it, in ST low resolution. It lives with the example games and builds into `examples/dist/` with them (`make examples`, which mounts the root since the demo includes `adlib.h`). `make demo` builds it alone, after generating the music (`tools/compose.py` → `src/song.h`) and the sphere's tables (`tools/tables.py` → `src/tables.h`) on the host. Both generated headers are kept, so the cross-build needs no Python. Not part of the UF2.
 
 - **The music** is 64 bars at 125 BPM in A minor (Am F C G), arranged as intro, build, drop, breakdown, second drop and outro.
   - It's written as notes in `compose.py`, which turns each bar into a register stream; identical bars are stored once.

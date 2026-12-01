@@ -495,7 +495,7 @@ boot_gem:
 	lea	bg_list_end(pc), a0			; close the list line, then a blank one
 	bra.s	.bg_print
 .bg_noconn:
-	lea	bg_msg_noconn(pc), a0			; blank line, "MD/Sidepad not connected", blank line
+	lea	bg_msg_noconn(pc), a0			; blank line, "MD/SideBlaster not connected", blank line
 .bg_print:
 	bsr.s	.bg_write
 	rts
@@ -521,7 +521,7 @@ bg_clear:
 	dc.b	27,"E",0
 	include	"version.inc"			; banner_txt: the credit banner
 bg_msg_head:
-	dc.b	13,10,"MD/Sidepad connected:",13,10,0
+	dc.b	13,10,"MD/SideBlaster connected:",13,10,0
 bg_dev_xpad:
 	dc.b	"Xpad",0
 bg_dev_joy:
@@ -535,7 +535,7 @@ bg_list_sep:
 bg_list_end:
 	dc.b	13,10,13,10,0
 bg_msg_noconn:
-	dc.b	13,10,"MD/Sidepad not connected",13,10,13,10,0
+	dc.b	13,10,"MD/SideBlaster not connected",13,10,13,10,0
 	even
 
 ; Dispatcher for the user firmware module. Reached on CMD_START via the

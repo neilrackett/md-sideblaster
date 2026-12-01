@@ -4,8 +4,8 @@
 > exists to carry the work across sessions. Everything that lasts belongs in
 > `AGENTS.md`, which already has a section for each piece.
 
-MD/SideBlaster is MD/Sidepad with sound added. The gamepads stay exactly as
-they are. What's new:
+MD/SideBlaster, formerly MD/Sidepad, is the gamepads with sound added. The
+gamepads stay exactly as they are. What's new:
 
 1. STE DMA sound for `_SND`-aware software on a plain ST.
 2. OPL2/AdLib music for ported games. Since 2026-11-30 it's an OPL3 (stereo,
@@ -21,7 +21,7 @@ STE, Mega STE, TT or Falcon.
   everything for review. Milestones 1 and 2 were committed on branch
   `sideblaster` on 2026-11-12, and the OPL3, the stream and Orb on
   2026-11-30, each time when asked.
-- Follow MD/Sidepad's style, naming and structure, and keep changes minimal.
+- Follow the existing style, naming and structure, and keep changes minimal.
 - Firmware in C with the Pico SDK. The ST side in C, with asm where needed,
   built with `STCMD_NO_TTY=1 stcmd ...`.
 - New or heavily changed files carry `Copyright (C) 2026 Neil Rackett` and
@@ -226,9 +226,10 @@ BLASTER gets `backend_md` in place of the 68000 replay:
 
 ### 10. Release (final milestone)
 
-- **The product rename** (`desc/app.json`, README, CHANGELOG) is the user's
-  decision, and still open.
-- Bump `version.txt`.
+- **The product rename** is done: MD/Sidepad is MD/SideBlaster, at v2.0.0
+  (2026-12-01).
+- The store description (`desc/app.json`) still only describes the
+  gamepads.
 - **Decide whether Orb ships**, and where: the release page, or its own
   repo.
 - The user reviews the branch, commits it and merges it. Merging to `main`

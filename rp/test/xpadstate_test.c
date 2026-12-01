@@ -83,9 +83,9 @@ int main(void)
           "both pad buffers fit inside hdr_size");
 
     ok = 1;
-    for (i = 0; i < 11; i++)
+    for (i = 0; i < 15; i++)
     {
-        char want = "MD/Sidepad "[i];
+        char want = "MD/SideBlaster "[i];
         if ((char)st8(XPADSTATE_PROVIDER_OFFSET + i) != want) ok = 0;
     }
     check(ok, "provider string reads the right way round");

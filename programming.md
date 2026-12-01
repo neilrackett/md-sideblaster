@@ -759,7 +759,7 @@ hard-code the literal address.
 | Framebuffer base                            | `CHANDLER_FRAMEBUFFER_OFFSET`         | `FRAMEBUFFER_ADDR`           | `$FAC180`  |
 | Framebuffer size                            | `CHANDLER_FRAMEBUFFER_SIZE`           | `FRAMEBUFFER_SIZE`           | 16000 B    |
 
-The 512 bytes at the start of `APP_BUFFERS` held the mask table the cartridge used to double a 320-pixel framebuffer's pixels in high res. The framebuffer is 640 wide now, so high res only doubles lines and nothing writes them; they stay reserved so that `APP_FREE`, and MD/Sidepad's Xpad block at its start, do not move.
+The 512 bytes at the start of `APP_BUFFERS` held the mask table the cartridge used to double a 320-pixel framebuffer's pixels in high res. The framebuffer is 640 wide now, so high res only doubles lines and nothing writes them; they stay reserved so that `APP_FREE`, and MD/SideBlaster's Xpad block at its start, do not move.
 
 #### The remote computer codebase
 

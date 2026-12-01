@@ -7,7 +7,7 @@
 #
 #   STCMD_NO_TTY=1 ST_WORKING_FOLDER=$PWD stcmd make -C examples/opl3demo
 #
-# OPL3DEMO.TOS goes into examples/, with the other examples.
+# OPL3DEMO.TOS goes into examples/dist/, with the other examples.
 #
 # src/song.h and src/tables.h are generated on the host by tools/ (the
 # root's "make demo" does it first) and kept, so this needs no Python.
@@ -29,9 +29,9 @@ DEP         = $(wildcard $(SRC)/*.c $(SRC)/*.h $(SRC)/*.S) $(API)/adlib.h \
               $(API)/blaster.h
 
 .PHONY: all clean
-all: ../OPL3DEMO.TOS $(DIST)/ORBLV.PRG
+all: ../dist/OPL3DEMO.TOS $(DIST)/ORBLV.PRG
 
-../OPL3DEMO.TOS: $(DEP) | $(DIST)
+../dist/OPL3DEMO.TOS: $(DEP) | $(DIST) ../dist
 	$(CC) $(CFLAGS) $(CMINIPRE) $(SRC)/main.c $(SRC)/player.c $(SRC)/draw.S \
 	    $(CMINIPOST) -Wl,-Map,$(DIST)/OPL3DEMO.map -o $@
 
@@ -40,8 +40,8 @@ $(DIST)/ORBLV.PRG: $(DEP) | $(DIST)
 	$(CC) $(CFLAGS) -DLEVELS $(CMINIPRE) $(SRC)/main.c $(SRC)/player.c \
 	    $(SRC)/draw.S $(CMINIPOST) -o $@
 
-$(DIST):
-	mkdir -p $(DIST)
+$(DIST) ../dist:
+	mkdir -p $@
 
 clean:
-	rm -rf $(DIST) ../OPL3DEMO.TOS
+	rm -rf $(DIST) ../dist/OPL3DEMO.TOS

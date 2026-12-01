@@ -67,7 +67,7 @@ clean-compile : clean main.o userfw.o
 # vasm -D string macros, which vasm will not concatenate inside a dc.b, so
 # the banner always matches the build version.
 main.o: prepare
-	printf 'banner_txt:\tdc.b "MD/Sidepad $(VERSION) (c)2026 Neil Rackett",13,10\n\tdc.b "GPLv3 neilrackett.com/atarist",13,10,0\n\teven\n' > $(SOURCES_DIR)/version.inc
+	printf 'banner_txt:\tdc.b "MD/SideBlaster $(VERSION) (c)2026 Neil Rackett",13,10\n\tdc.b "GPLv3 neilrackett.com/atarist",13,10,0\n\teven\n' > $(SOURCES_DIR)/version.inc
 	$(VASM) $(VASMFLAGS) $(SOURCES_DIR)/main.s -o $(BUILD_DIR)/main.o
 
 userfw.o: prepare

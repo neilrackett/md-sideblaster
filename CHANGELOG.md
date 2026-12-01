@@ -1,10 +1,30 @@
 # Changelog
 
+## v2.0.0 (unreleased)
+
+MD/Sidepad is now MD/SideBlaster: the same gamepads, with sound.
+
+### An OPL3 in your SidecarT
+
+Ported games and new programs can play OPL3 music, the chip of the
+AdLib and Sound Blaster cards, drums and stereo included. The
+Multi-device plays it, and programs reach it through the `SBLA` cookie,
+by way of `adlib.h`, which names each call for what it replaces on a PC.
+
+An STE, Mega STE, TT or Falcon hears it through its DMA sound. A plain ST
+hears it through its YM: as the music's notes, for next to no CPU, or,
+if a program asks, as the OPL3's own sound streamed as samples at the
+rate it chooses. The stream uses Timer A, so the serial port and COMpad
+keep working.
+
+`OPL3DEMO.TOS`, in the examples, shows it off: an original trance track
+and a sphere of dots that moves to it.
+
 ## v1.5.1 (unreleased)
 
 ### On a TT
 
-A TT's internal speaker is now switched off while MD/Sidepad's screen is
+A TT's internal speaker is now switched off while MD/SideBlaster's screen is
 shown, as the Booster does on its own, and is back as TOS had it by the
 time the desktop appears.
 
@@ -15,10 +35,10 @@ taken for a new keypress. It is now taken for the same one.
 
 ### A key cancels the countdown before it starts
 
-Once a controller connects, MD/Sidepad counts down and leaves for the
+Once a controller connects, MD/SideBlaster counts down and leaves for the
 desktop unless a key is pressed. A key pressed before the controller
 connected did not count, so changing settings first and connecting
-afterwards still started the countdown. Any key at MD/Sidepad's screen
+afterwards still started the countdown. Any key at MD/SideBlaster's screen
 now cancels it, whether or not it has started; `Esc` takes you to the
 desktop when you are ready.
 
@@ -26,7 +46,7 @@ desktop when you are ready.
 
 ### Up to four controllers
 
-MD/Sidepad now connects up to four Bluetooth gamepads at once, and
+MD/SideBlaster now connects up to four Bluetooth gamepads at once, and
 publishes all of them in its Xpad block. Each takes the first free pad
 slot when it connects and keeps it while it stays connected, and pads
 with player lights show their number. Pad 1 is still the joystick and
@@ -36,7 +56,7 @@ used to be) forgets every pad.
 
 ### Rumble
 
-Games can rumble the pads through Xpad's request area, which MD/Sidepad
+Games can rumble the pads through Xpad's request area, which MD/SideBlaster
 now offers (`XPAD_CAP_RUMBLE`). The cartridge window is read-only to
 the ST, so the request area lives in the resident handler's RAM, and
 the handler forwards its levels to the Multi-device over ROM3. A level
@@ -57,7 +77,7 @@ freezes.
 ### A credit line on the way to the desktop
 
 Leaving the terminal for the desktop, with Esc or after a reset, now
-clears the screen and prints MD/Sidepad's version and credit line, as
+clears the screen and prints MD/SideBlaster's version and credit line, as
 MD/Net and MD/DOOM do, with a blank line before the list of connected
 pads.
 
@@ -72,7 +92,7 @@ terminal uses are put back before the desktop starts.
 
 ### ETV mode runs at full rate
 
-`etv_timer` is called at 50 Hz, not the 200 Hz MD/Sidepad assumed, so
+`etv_timer` is called at 50 Hz, not the 200 Hz MD/SideBlaster assumed, so
 dividing it by four left ETV mode, the default, updating the joystick
 and mouse only 12.5 times a second. It now injects on every call, the
 same rate as VBL mode on a PAL display. ETV mode's mouse speed is
@@ -83,7 +103,7 @@ smooth.
 
 ### Under the hood
 
-MD/Sidepad now runs on your computer, in Hatari, through
+MD/SideBlaster now runs on your computer, in Hatari, through
 [EmuMD](https://github.com/neilrackett/emumd): `make emu`, with the
 controllers played from a script, and `make emu-test`, which boots it
 headless and checks the four slots and rumble from an ST program. To
@@ -95,7 +115,7 @@ is ARM-only, and `network_scan()` lost its nested functions.
 
 ### Xpad: the whole controller, not just four directions and fire
 
-MD/Sidepad now publishes your controller as an
+MD/SideBlaster now publishes your controller as an
 [Xpad](https://github.com/neilrackett/atarist-xpad) block: a shared
 state block, found through the cookie jar, carrying every button, both
 sticks and both triggers rather than the four directions and one fire

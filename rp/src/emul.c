@@ -113,7 +113,7 @@ enum {
 
 // Number of terminal rows used by the controller UI: all of them. (The last
 // was once left for a status line the template's line-based prompt used;
-// term.c draws nothing there, and MD/Sidepad has no prompt.) The bottom row
+// term.c draws nothing there, and MD/SideBlaster has no prompt.) The bottom row
 // is safe from scrolling because nothing here ever writes its last cell or
 // prints a newline: every row is placed with ESC Y, appendLineAt stops one
 // short of the last column, and the cursor is only parked in that empty cell.
@@ -390,9 +390,9 @@ static void renderControllerScreen(const controller_state_t *state,
     currentLines[row][TERM_SCREEN_SIZE_X] = '\0';
   }
 
-  // Title row: two leading rule cells, "MD/Sidepad", then a rule to the edge
-  // (--MD/Sidepad------). The rule cells are the left margin.
-  const char *title = "MD/Sidepad";
+  // Title row: two leading rule cells, "MD/SideBlaster", then a rule to the edge
+  // (--MD/SideBlaster------). The rule cells are the left margin.
+  const char *title = "MD/SideBlaster";
   size_t titleLen = strlen(title);
   const size_t titleLead = LEFT_MARGIN;
   memset(currentLines[0], GLYPH_H, titleLead);
@@ -436,7 +436,7 @@ static void renderControllerScreen(const controller_state_t *state,
   }
 
   // How many are connected, set into the top right of the title rule
-  // (--MD/Sidepad-----Connected:2--), ending where the version does on the
+  // (--MD/SideBlaster-----Connected:2--), ending where the version does on the
   // bottom rule. Part of the grid, so the diff redraws it when it changes.
   {
     char count[16];
@@ -963,7 +963,7 @@ static void showTitle() {
   term_printString(
       "\x1B"
       "E"
-      "MD/Sidepad - " RELEASE_VERSION "\n");
+      "MD/SideBlaster - " RELEASE_VERSION "\n");
 }
 
 // Handle a single key shortcut from the controller screen. Sidepad uses the
