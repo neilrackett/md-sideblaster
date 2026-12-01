@@ -6,13 +6,17 @@ Microfirmware for the [SidecarTridge Multi-device](https://sidecartridge.com) by
 
 <img src="./desc/sidepad.png" width="640" height="400" alt="MD/SideBlaster settings" />
 
-MD/SideBlaster enables your SidecarTridge Multi-device to connect up to four of almost any Bluetooth gamepad (Xbox One/Series, DualShock, DualSense, Switch Pro, 8BitDo, and more) to your Atari ST. The first is your joystick and (optionally) mouse, and all four work in games that support [Xpad](#xpad), rumble included.
+MD/SideBlaster (formerly MD/Sidepad) enables your SidecarTridge Multi-device to connect up to four Bluetooth gamepads and play OPL3 music on your Atari ST.
+
+It supports almost all Bluetooth gamepads (Xbox One/Series, DualShock, DualSense, Switch Pro, 8BitDo, and more). You can use the first as a joystick and/or mouse, and all four work in any game that supports [Xpad](#xpad), rumble included.
 
 Once installed, simply pair your controller, press M if you'd like to use the right analogue stick as a mouse, then press ESC and you're ready to play - you can leave your existing joystick and mouse connected, MD/SideBlaster works alongside them. More controllers can join whenever they're put into pairing mode, even once you're at the desktop, and R forgets them all so you can start again.
 
 MD/SideBlaster uses the ETV hook by default, as it's more likely to work with games, but you can switch to VBL by pressing H. Both VBL and ETV work with GEM and TOS apps.
 
 To see MD/SideBlaster working, you can use [PP's mouse and joystick tester](https://atari.8bitchip.info/astopensw.php), download [FreeNukum ST](https://github.com/neilrackett/atarist-freenukum) or try the examples below.
+
+To hear OPL3 in action, download `OPL3DEMO.TOS`.
 
 ## Examples
 
