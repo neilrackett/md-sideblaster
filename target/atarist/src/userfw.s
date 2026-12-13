@@ -92,7 +92,6 @@ XPAD_FLAG_ADDR      equ $FA2033     ; LSB of shared-var slot 8: 1 = publish the 
 ; The firmware's built-in hardware tests (rp/src/include/selftest.h).
 SELFTEST_FLAG_ADDR  equ $FA2037     ; LSB of shared-var slot 9: 1 = run them
 SELFTEST_ADDR       equ $FA6800     ; ROM4 + SELFTEST_OFFSET: the programs
-SELFTEST_MAGIC      equ 'SBHW'
 ; Mouse packet in shared-var slot 5 ($FA2024), one byte each (RP writes them).
 ; move.l reads the slot big-endian, so byte0 is at the lowest address:
 BT_MOUSE_ENABLED    equ $FA2024     ; mouse mode on (1) / off (0)
@@ -236,17 +235,9 @@ userfw:
     ; puts it back (MSTE_CACHE), or -1 on any other machine. After a warm
     ; reset a Mega STE can still have it on.
     moveq   #-1, d5
-    move.l  P_COOKIES.w, d0
+    move.l  #MCH_COOKIE, d2
+    bsr     find_cookie
     beq.s   .uf_mch_done
-    move.l  d0, a0
-.uf_mch:
-    move.l  (a0)+, d0
-    beq.s   .uf_mch_done
-    cmp.l   #MCH_COOKIE, d0
-    beq.s   .uf_mch_got
-    addq.l  #4, a0
-    bra.s   .uf_mch
-.uf_mch_got:
     cmp.l   #MCH_MEGASTE, (a0)
     bne.s   .uf_mch_done
     moveq   #0, d5
@@ -384,8 +375,6 @@ userfw:
     beq.s   .uf_done
     move.l  a3, d0
     beq.s   .uf_done
-    cmp.l   #SELFTEST_MAGIC, SELFTEST_ADDR
-    bne.s   .uf_done
     move.l  EXEC_OS.w, (res_exec_os-resident_start)(a3)
     lea     (res_exec-resident_start)(a3), a0
     move.l  a0, EXEC_OS.w
@@ -444,38 +433,18 @@ test_launch:
     move.b  (sp)+, MSTE_CACHE.w
 
 .tl_shell:
-    clr.l   -(sp)                   ; the environment: a copy of ours
-    pea     rt_cmd(pc)
-    clr.l   -(sp)
-    move.w  #5, -(sp)
-    move.w  #GEMDOS_Pexec, -(sp)
-    trap    #1
-    lea     16(sp), sp
-    tst.l   d0
+    bsr.s   pexec_new
     bmi.s   .tl_end
-    move.l  d0, a0
-    move.l  EXEC_OS.w, 8(a0)        ; p_tbase: the shell
-    clr.l   -(sp)
-    move.l  a0, -(sp)
-    clr.l   -(sp)
-    move.w  #4, -(sp)
-    move.w  #GEMDOS_Pexec, -(sp)
-    trap    #1
-    lea     16(sp), sp
+    move.l  EXEC_OS.w, 8(a6)        ; p_tbase: the shell
+    bsr     pexec_go
 .tl_end:
     move.w  #GEMDOS_Pterm0, -(sp)
     trap    #1
 
-; Load program d0 of the blob and run it, as TOS runs one from a disk: a
-; basepage over the largest free block (Pexec 5), its text and data
-; copied in from the window, its BSS cleared and its fixups applied, then
-; Pexec 4 to run it, and its environment and basepage freed after, which
-; mode 4 leaves to the caller. The traps keep d3-d7/a3-a6.
-run_image:
-    lea     SELFTEST_ADDR, a4
-    lsl.w   #3, d0
-    move.l  8(a4,d0.w), d1          ; the program's offset in the blob
-    lea     (a4,d1.l), a5           ; a5: its header, $601A ...
+; A basepage over the largest free block (Pexec 5), with a copy of our
+; environment and an empty command line. Out: a6 = it, N set when there
+; is none. The traps keep d3-d7/a3-a6.
+pexec_new:
     clr.l   -(sp)                   ; the environment: a copy of ours
     pea     rt_cmd(pc)              ; an empty command line
     clr.l   -(sp)                   ; no file
@@ -483,10 +452,21 @@ run_image:
     move.w  #GEMDOS_Pexec, -(sp)
     trap    #1
     lea     16(sp), sp
+    move.l  d0, a6
     tst.l   d0
-    bmi     .ri_done
-    move.l  d0, a6                  ; a6: the basepage
-    lea     256(a6), a0             ; the text, just after it
+    rts
+
+; Load program d0 of the blob and run it, as TOS runs one from a disk: a
+; basepage (pexec_new), its text and data copied in from the window, its
+; BSS cleared and its fixups applied, then pexec_go.
+run_image:
+    lea     SELFTEST_ADDR, a4
+    lsl.w   #2, d0
+    move.l  (a4,d0.w), d1           ; the program's offset in the blob
+    lea     (a4,d1.l), a5           ; a5: its header, $601A ...
+    bsr.s   pexec_new
+    bmi.s   .ri_done
+    lea     256(a6), a0             ; the text, just after the basepage
     move.l  a0, d6                  ; d6: where it is, for the fixups
     move.l  a0, 8(a6)               ; p_tbase
     move.l  2(a5), d1               ; the text's length
@@ -523,7 +503,7 @@ run_image:
     move.b  (a1)+, d0
     dbf     d7, .ri_first
     tst.l   d0
-    beq.s   .ri_go                  ; nothing to relocate
+    beq.s   pexec_go                ; nothing to relocate
     move.l  d6, a0
     add.l   d0, a0
 .ri_fix:
@@ -531,7 +511,7 @@ run_image:
 .ri_next:
     moveq   #0, d0
     move.b  (a1)+, d0
-    beq.s   .ri_go                  ; 0: the end
+    beq.s   pexec_go                ; 0: the end
     cmp.b   #1, d0
     bne.s   .ri_step
     lea     254(a0), a0             ; 1: on 254, nothing to fix there
@@ -539,7 +519,12 @@ run_image:
 .ri_step:
     add.l   d0, a0
     bra.s   .ri_fix
-.ri_go:
+.ri_done:
+    rts
+
+; Run the basepage a6 (Pexec 4), then free its environment and itself,
+; which mode 4 leaves to the caller.
+pexec_go:
     clr.l   -(sp)
     move.l  a6, -(sp)               ; the basepage
     clr.l   -(sp)
@@ -555,7 +540,6 @@ run_image:
     move.w  #GEMDOS_Mfree, -(sp)
     trap    #1
     addq.l  #6, sp
-.ri_done:
     rts
 
 rt_cmd:
@@ -708,29 +692,41 @@ install_cookie:
     rts
 
 ; -----------------------------------------------------------------------
+; Find cookie d2 in the jar. Out: a0 at its value, and Z clear; Z set when
+; there is no jar or no such cookie. Clobbers d0/a0.
+; -----------------------------------------------------------------------
+find_cookie:
+    move.l  P_COOKIES.w, d0
+    beq.s   .fc_done
+    move.l  d0, a0
+.fc_scan:
+    move.l  (a0)+, d0
+    beq.s   .fc_done
+    cmp.l   d2, d0
+    beq.s   .fc_got
+    addq.l  #4, a0
+    bra.s   .fc_scan
+.fc_got:
+    move.l  a0, d0                  ; not 0: Z clear
+.fc_done:
+    rts
+
+; -----------------------------------------------------------------------
 ; Is there to be an OPL this session? Whenever the RP's core 1 is running
 ; (the window header's magic): through the DMA where there is DMA sound
 ; (_SND bit 1, which TOS sets on an STE, Mega STE, TT or Falcon), and
 ; through the YM on any ST. Out: d4 = what the write queue, and the DMA
-; buffer if there is DMA, need, or 0. Clobbers d0/a0.
+; buffer if there is DMA, need, or 0. Clobbers d0/d2/a0.
 ; -----------------------------------------------------------------------
 sb_wanted:
     moveq   #0, d4
     cmp.w   #SB_MAGIC, SB_HEADER+SB_HDR_MAGIC
     bne.s   .sw_done
     move.l  #SB_Q_SIZE, d4
-    move.l  P_COOKIES.w, d0
+    move.l  #SND_COOKIE, d2
+    bsr.s   find_cookie
     beq.s   .sw_done
-    move.l  d0, a0
-.sw_scan:
-    move.l  (a0), d0
-    beq.s   .sw_done
-    cmp.l   #SND_COOKIE, d0
-    beq.s   .sw_snd
-    addq.l  #8, a0
-    bra.s   .sw_scan
-.sw_snd:
-    btst    #SND_DMA8, 7(a0)        ; the value's low byte
+    btst    #SND_DMA8, 3(a0)        ; the value's low byte
     beq.s   .sw_done
     add.l   #SB_DMA_SIZE, d4
 .sw_done:

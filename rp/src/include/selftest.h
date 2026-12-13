@@ -11,8 +11,9 @@
  * down to the desktop even with no pad, and on the way out the RP puts the
  * test programs (selftest_images.h: SBEXIT, SBTEST and SBYM) in the
  * cartridge window and sets SELFTEST_FLAG_SLOT. The resident's installer
- * loads and runs SBEXIT, then SBTEST where there is DMA sound or SBYM where
- * there is not. Every line they print also comes back as an APP_TEST_LOG
+ * then points exec_os at its loader, which TOS starts after AUTO: it runs
+ * SBEXIT, then SBTEST where there is DMA sound or SBYM where there is not,
+ * then the desktop. Every line they print also comes back as an APP_TEST_LOG
  * command, which the RP appends to SELFTEST_LOG and, in a debug build,
  * prints to the serial console.
  *

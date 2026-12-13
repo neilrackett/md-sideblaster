@@ -108,44 +108,39 @@ static int logOn, logLen;
 static uint16_t logSeq;
 static char logLine[SELFTEST_LINE_MAX + 1];
 
-/* Lines are numbered on from the RP's last (selftest.h). */
-static inline void logStart(void) {
-  logOn = SELFTEST_FLAG != 0;
-  logSeq = SELFTEST_ACK;
-}
-
 /* One word to the RP: a read at its value from the middle of ROM3, as the
  * resident's res_send sends them. */
 static inline void rom3(uint16_t w) {
   (void)*(volatile uint8_t *)(0xFB8000L + (int16_t)w);
 }
 
-/* The line so far as an APP_TEST_LOG command, in supervisor mode with
- * interrupts masked: the resident's hook sends the OPL's frames over ROM3
- * from an interrupt, and one landing inside a line would garble both.
- * A Mega STE's cache is off meanwhile. */
-static inline long logSendMasked(void) {
-  uint16_t n = (uint16_t)((logLen + 1) & ~1);
-  uint16_t size = (uint16_t)(8 + n), sum, i, sr;
+/* The line so far as an APP_TEST_LOG command, sent in supervisor mode
+ * with interrupts masked: the resident's hook sends the OPL's frames over
+ * ROM3 from an interrupt, and one landing inside a line would garble both.
+ * A Mega STE's cache is off meanwhile. The frame is built first, so
+ * interrupts wait only for the sending. */
+static uint16_t logFrame[8 + SELFTEST_LINE_MAX / 2];
 
-  __asm__ volatile("move.w %%sr,%0\n\tori.w #0x700,%%sr" : "=d"(sr) : : "memory");
+static inline long logSendMasked(void) {
+  uint16_t n = (uint16_t)((logLen + 1) & ~1), k = 0, sum = 0, i, sr;
+
+  logFrame[k++] = 0xABCD;
+  logFrame[k++] = APP_TEST_LOG;
+  logFrame[k++] = (uint16_t)(8 + n);
+  logFrame[k++] = 0; /* the token */
+  logFrame[k++] = 0;
+  logFrame[k++] = logSeq;
+  logFrame[k++] = (uint16_t)logLen;
+  for (i = 0; i < n; i += 2)
+    logFrame[k++] = (uint16_t)((uint8_t)logLine[i] << 8 | (uint8_t)logLine[i + 1]);
+  for (i = 1; i < k; i++) sum = (uint16_t)(sum + logFrame[i]);
+  logFrame[k++] = sum;
+
+  sr = blaster_ipl7();
   cacheOff();
-  rom3(0xABCD);
-  rom3(APP_TEST_LOG);
-  rom3(size);
-  rom3(0); /* the token */
-  rom3(0);
-  rom3(logSeq);
-  rom3((uint16_t)logLen);
-  sum = (uint16_t)(APP_TEST_LOG + size + logSeq + logLen);
-  for (i = 0; i < n; i += 2) {
-    uint16_t w = (uint16_t)((uint8_t)logLine[i] << 8 | (uint8_t)logLine[i + 1]);
-    rom3(w);
-    sum = (uint16_t)(sum + w);
-  }
-  rom3(sum);
+  for (i = 0; i < k; i++) rom3(logFrame[i]);
   cacheBack();
-  __asm__ volatile("move.w %0,%%sr" : : "d"(sr) : "memory");
+  blaster_iplRestore(sr);
   return 0;
 }
 
@@ -172,6 +167,22 @@ static inline void say(const char *s) {
   }
 }
 
+/* Lines are numbered on from the RP's last (selftest.h). On a Mega STE the
+ * first says its speed and cache, which the reads here have just seen
+ * (cacheOff): the built-in tests run SBTEST at two settings there. */
+static inline void logStart(void) {
+  uint8_t was;
+
+  logOn = SELFTEST_FLAG != 0;
+  logSeq = SELFTEST_ACK;
+  if (mste <= 0) return;
+  was = msteWas;
+  say("Mega STE at ");
+  say(was & 2 ? "16" : "8");
+  say(" MHz, its cache ");
+  say(was & 1 ? "on\r\n" : "off\r\n");
+}
+
 static inline void sayDec(long v) {
   char b[12];
   int i = 11;
@@ -193,20 +204,6 @@ static inline void check(int ok, const char *what) {
   say(what);
   say("\r\n");
   if (!ok) failures++;
-}
-
-static inline long readMste(void) {
-  msteWas = MSTE_CACHE;
-  return 0;
-}
-
-/* On a Mega STE, its speed and cache: the built-in tests run SBTEST at
- * both settings there (userfw.s run_tests). */
-static inline void sayMste(void) {
-  if (mste <= 0) return;
-  (void)Supexec(readMste);
-  say(msteWas & 2 ? "Mega STE at 16 MHz, its cache " : "Mega STE at 8 MHz, its cache ");
-  say(msteWas & 1 ? "on\r\n" : "off\r\n");
 }
 
 /* What the RP says of itself: core 1's load (per mille, over the last
@@ -256,14 +253,7 @@ static inline void screenStart(void) {
   (void)Setcolor(3, ink);
 }
 
-/* Built for hardware (-DHW_PAUSE), wait for a key first, so the results
- * stay on the screen; the emulator's tests run unattended. */
 static inline void screenEnd(void) {
-  if (logLen) logSend();
-#ifdef HW_PAUSE
-  say("Press a key\r\n");
-  (void)Cnecin();
-#endif
   if (oldRez < 0) return;
   (void)Setscreen(-1L, -1L, oldRez);
   (void)Setcolor(3, oldColour3);

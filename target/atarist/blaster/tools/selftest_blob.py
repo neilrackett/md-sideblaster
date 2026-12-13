@@ -5,11 +5,10 @@
 firmware carries and runs itself (rp/src/include/selftest.h).
 
 The RP copies the blob into the cartridge window at SELFTEST_OFFSET, and
-the resident's installer (target/atarist/src/userfw.s, run_tests) reads
-it there:
+the cartridge's loader (target/atarist/src/userfw.s, run_image) reads it
+there:
 
-    "SBHW", a word: the count, a word: 0
-    for each program: a long offset from the blob's start, a long length
+    for each program: a long, its offset from the blob's start
     the programs, each at an even offset
 
 all big-endian, as the ST reads it. In order: SBEXIT, SBTEST (run where
@@ -25,17 +24,16 @@ import sys
 def main():
     out, progs = sys.argv[1], sys.argv[2:]
     images = [open(p, "rb").read() for p in progs]
-    blob = bytearray(b"SBHW" + struct.pack(">HH", len(images), 0))
-    at = len(blob) + 8 * len(images)
+    at = 4 * len(images)
     table, body = bytearray(), bytearray()
-    for img in images:
+    for prog, img in zip(progs, images):
         if img[:2] != b"\x60\x1a":
-            sys.exit("%s is not a TOS program" % progs[images.index(img)])
-        table += struct.pack(">II", at + len(body), len(img))
+            sys.exit("%s is not a TOS program" % prog)
+        table += struct.pack(">I", at + len(body))
         body += img
         if len(body) & 1:
             body += b"\0"
-    blob += table + body
+    blob = table + body
 
     with open(out, "w") as f:
         f.write("/*\n * Copyright (C) 2026 Neil Rackett\n"

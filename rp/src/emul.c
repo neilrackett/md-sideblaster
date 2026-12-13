@@ -223,8 +223,8 @@ static void appendLineAt(char *buffer, size_t bufferSize, size_t *offset,
 
 // Where text set into a rule ends. appendLineAt renders TERM_SCREEN_SIZE_X - 1
 // cells, and two rule cells are left after the text (----vX.Y.Z--). The
-// version on the bottom rule and the controller count on the title rule both
-// end here, so they line up.
+// web address on the title rule, the version on the bottom rule and the
+// controller count below it all end here, so they line up.
 #define RULE_TEXT_END ((size_t)(TERM_SCREEN_SIZE_X - 1) - 2)
 
 // Right-stick-as-mouse toggle ([M] in the controller UI). Persisted to per-app
@@ -482,9 +482,8 @@ static void renderControllerScreen(const controller_state_t *state,
     if (secs < 1) secs = 1;  // never display 0; loop exits
     char countdown[TERM_SCREEN_SIZE_X + 1];
     int n = snprintf(countdown, sizeof(countdown),
-                     testMode ? "Tests in %ds (any key to cancel)"
-                              : "Exit in %ds (any key to cancel)",
-                     secs);
+                     "%s in %ds (any key to cancel)",
+                     testMode ? "Tests" : "Exit", secs);
     size_t countdownLen = (n < 0) ? 0 : (size_t)n;
     if (countdownLen > TERM_SCREEN_SIZE_X - 1 - LEFT_MARGIN) {
       countdownLen = TERM_SCREEN_SIZE_X - 1 - LEFT_MARGIN;
@@ -593,7 +592,7 @@ static void renderControllerScreen(const controller_state_t *state,
   // controls text below it.
   memset(currentLines[UI_ROW_COUNT - 2], GLYPH_H, TERM_SCREEN_SIZE_X);
   // Overlay the build version near the right end of the rule (----vX.Y.Z--),
-  // ending at RULE_TEXT_END like the controller count on the title rule.
+  // ending at RULE_TEXT_END like the web address on the title rule.
   const char *version = RELEASE_VERSION;
   size_t versionLen = strlen(version);
   if (versionLen < RULE_TEXT_END) {

@@ -401,7 +401,7 @@ The firmware carries SBEXIT, SBTEST and SBYM and runs them itself, so a hardware
   - `target/atarist/build.sh` builds the stripped programs (`make -C target/atarist/blaster selftest`, into `blaster/dist/selftest/`).
   - It then regenerates `rp/src/include/selftest_images.h` with `blaster/tools/selftest_blob.py`, and exits 8 if either step fails.
   - The header is kept in the tree, as `target_firmware.h` is, so the EmuMD builds don't need to rebuild it.
-  - It is 20,046 of the window's 22,912 bytes; `_Static_assert`s in `emul.c` check that it fits. The cartridge, loader included, is 6,146 of 8,192 bytes.
+  - It is 19,972 of the window's 22,912 bytes; `_Static_assert`s in `emul.c` check that it fits. The cartridge, loader included, is 6,096 of 8,192 bytes.
 - **Verified:**
   - In EmuMD, with `--sd` pointing at a folder that holds the trigger, on an STE (TOS 2.06 and EmuTOS), a Mega STE (TOS 2.06) and a plain ST (TOS 1.04). Every check passes, the log matches the console line for line, and each run ends at a clean desktop, the Mega STE back at 8 MHz.
   - On a Mega STE, the version that ran from CA_INIT: every check passed at 8 MHz and at 16 MHz with the cache on, then 3 bombs.

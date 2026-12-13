@@ -69,11 +69,6 @@
 #define PALETTE ((volatile uint16_t *)0xFFFF8240UL)
 /* A Mega STE's speed: bit 1 16 MHz, bit 0 its cache */
 #define MSTE_SPEED (*(volatile uint8_t *)0xFFFF8E21UL)
-/* What Orb sets it to; a build can say otherwise to test (-DMSTE_SET=2:
- * 16 MHz without the cache; -1: leave it as TOS has it). */
-#ifndef MSTE_SET
-#define MSTE_SET 3
-#endif
 #define MCH_MEGASTE 0x00010010UL
 #define MCH_TT 0x00020000UL
 
@@ -448,7 +443,7 @@ static long install(void) {
   oldTimerB = VEC_TIMERB;
   if (mch == MCH_MEGASTE) {
     oldSpeed = MSTE_SPEED;
-    if (MSTE_SET >= 0) MSTE_SPEED = MSTE_SET; /* 3: 16 MHz and the cache */
+    MSTE_SPEED = 3; /* 16 MHz and the cache */
   }
   MFP(MFP_TBCR) = 0;
   VEC_TIMERB = (void *)timerb_handler;
