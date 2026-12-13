@@ -137,9 +137,7 @@ pattern; it was reworked by milestones 4 and 7.
 - **Not yet run on hardware**, and the device build has not been re-run
   since.
 
-## To come
-
-### 3. Hardware check on the Mega STE and TT (next; needs the hardware)
+### 3. Hardware check on the Mega STE and TT (done 2026-12-13, hardware)
 
 **So far, on the Mega STE (v2.0.0-v2.0.1):**
 - **Stutter at any speed.** SBTEST passed every check, but showed a core 1 peak of 994 per mille and 20 sessions: the stream dropped and reopened. Firmware B (dbopl and `sound.c` at `-O2`, run from RAM) is the first try at a fix.
@@ -149,7 +147,15 @@ pattern; it was reworked by milestones 4 and 7.
   - Every check passed at 8 MHz and at 16 MHz with the cache on.
   - Core 1 peaked at 496-506 per mille. Its slowest render was 49 samples a ms, against the DMA's 25: about twice what is needed, on SBTEST's music.
   - One session per program, no bad frames, no late writes.
-  - Then 3 bombs, from running the tests out of CA_INIT. Fixed by launching them from `exec_os` instead; not yet retried on hardware.
+  - Then 3 bombs, from running the tests out of CA_INIT. Fixed by launching them from `exec_os` instead. That passed on the Mega STE too, with a core 1 peak of 537 per mille and a slowest render of 46 samples a ms.
+
+**On the TT (v2.0.1, the `exec_os` launch):** every SBTEST check passed, and it finished at the desktop with no bombs, as the Mega STE now does too.
+- Core 1 peaked at 358 per mille, and its slowest render was 70 samples a ms.
+- One session per program, no bad frames, no late writes.
+
+**Orb (OPL3DEMO.TOS) sounds right on both**, the Mega STE at 16 MHz with the cache on, where it was silent before the cache fix.
+
+**The pads and rumble work after Orb:** XPADVIEW showed the controller's inputs, and rumble worked. Not yet checked while the OPL is playing, since nothing here plays it and reads the pads at once; the first port that does (milestones 5 and 6) covers it.
 
 By hand: flash a debug UF2 (`SKIP_VERSION_BUMP=1 ./build.sh pico_w debug <uuid>`),
 ESC to the desktop, then:
@@ -192,6 +198,8 @@ ESC to the desktop, then:
 
 **Latency** is about 143 ms. It could shrink with a smaller DMA buffer (now
 82 ms) once the hardware shows how steady the hook is.
+
+## To come
 
 ### 5. STDL forwards OPL writes to the cookie
 
