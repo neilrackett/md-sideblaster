@@ -73,7 +73,13 @@
 GEMDOS_Malloc       equ 72          ; trap #1
 GEMDOS_Mxalloc      equ 68          ; trap #1: TOS 2 on
 GEMDOS_Mfree        equ 73          ; trap #1
+GEMDOS_Mshrink      equ 74          ; trap #1
 GEMDOS_Pexec        equ 75          ; trap #1
+GEMDOS_Super        equ 32          ; trap #1
+GEMDOS_Pterm0       equ 0           ; trap #1
+EXEC_OS             equ $4FE        ; .l  the shell TOS starts after AUTO
+ROM4_BASE           equ $FA0000     ; where the cartridge image is seen
+TL_KEEP             equ 256+1024    ; test_launch: its basepage and stack
 EINVFN              equ -32         ; a GEMDOS function this TOS lacks
 XBIOS_Kbdvbase      equ 34          ; trap #14 -> KBDVECS pointer in d0
 KBDVECS_JOYVEC_OFF  equ 24          ; joyvec field within KBDVECS (offset 24!)
@@ -367,13 +373,22 @@ userfw:
     bsr     install_cookie
 
 .uf_exit:
-    ; The hardware tests, when the RP has left them: now, with the hook
-    ; and the cookies in, and only with the block the OPL lives in.
+    ; The hardware tests, when the RP has left them, and only with the
+    ; block the OPL lives in: exec_os goes to test_launch, which runs
+    ; them after AUTO and then starts TOS's shell. Not from here: TOS 2.06
+    ; gives a program the boot stack's top as its supervisor stack, so
+    ; its interrupts overwrite every frame between there and here, TOS's
+    ; own included, and CA_INIT could not return. TOS sets exec_os afresh
+    ; on every boot, before CA_INIT.
     tst.b   SELFTEST_FLAG_ADDR
     beq.s   .uf_done
     move.l  a3, d0
     beq.s   .uf_done
-    bsr     run_tests
+    cmp.l   #SELFTEST_MAGIC, SELFTEST_ADDR
+    bne.s   .uf_done
+    move.l  EXEC_OS.w, (res_exec_os-resident_start)(a3)
+    lea     (res_exec-resident_start)(a3), a0
+    move.l  a0, EXEC_OS.w
 .uf_done:
     tst.l   d5
     bmi.s   .uf_cache_kept
@@ -385,32 +400,71 @@ userfw:
 ; -----------------------------------------------------------------------
 ; The firmware's built-in hardware tests (rp/src/include/selftest.h). The
 ; RP has put the programs in the window at SELFTEST_ADDR, laid out as
-; target/atarist/blaster/tools/selftest_blob.py writes them: SBEXIT, then
-; SBTEST where there is DMA sound (the resident has a DMA buffer) or SBYM
-; where there is not. A Mega STE runs SBTEST again at 16 MHz with its
-; cache on, which the installer puts back as it was. In: a3 = the
-; resident's block. Keeps every register.
+; target/atarist/blaster/tools/selftest_blob.py writes them.
+;
+; test_launch is TOS's shell, through res_exec: a process, in user mode,
+; owning all free memory, with its basepage at 4(sp). It takes supervisor
+; mode on a stack in its own memory, which nothing TOS does can reach,
+; shrinks that memory to what it keeps, and runs the tests. Then it
+; starts the real shell as its child, as TOS would have, and if that ever
+; ends, ends too. In: a3 = the resident's block.
 ; -----------------------------------------------------------------------
-run_tests:
-    movem.l d0-d7/a0-a6, -(sp)
-    cmp.l   #SELFTEST_MAGIC, SELFTEST_ADDR
-    bne.s   .rt_done
+test_launch:
+    move.l  4(sp), a4               ; a4: our basepage
+    clr.l   -(sp)
+    move.w  #GEMDOS_Super, -(sp)
+    trap    #1
+    addq.l  #6, sp
+    lea     TL_KEEP(a4), sp         ; a stack in what we keep
+    move.l  (res_exec_os-resident_start)(a3), EXEC_OS.w
+    move.l  #TL_KEEP, -(sp)
+    move.l  a4, -(sp)
+    clr.w   -(sp)
+    move.w  #GEMDOS_Mshrink, -(sp)
+    trap    #1
+    lea     12(sp), sp
+
+    ; SBEXIT, then SBTEST where there is DMA sound (the resident has a DMA
+    ; buffer) or SBYM where there is not. A Mega STE runs SBTEST again at
+    ; 16 MHz with its cache on, then has its setting back.
     moveq   #0, d0                  ; SBEXIT
-    bsr.s   run_image
+    bsr     run_image
     moveq   #1, d0                  ; SBTEST, with DMA sound
     tst.l   (res_sb-resident_start+SB_BUF)(a3)
-    bne.s   .rt_go
+    bne.s   .tl_go
     moveq   #2, d0                  ; SBYM, without
-.rt_go:
-    bsr.s   run_image
+.tl_go:
+    bsr     run_image
     tst.b   (res_mste-resident_start)(a3)
-    beq.s   .rt_done
+    beq.s   .tl_shell
+    move.b  MSTE_CACHE.w, -(sp)
     move.b  #3, MSTE_CACHE.w        ; 16 MHz, the cache on
     moveq   #1, d0                  ; SBTEST again
-    bsr.s   run_image
-.rt_done:
-    movem.l (sp)+, d0-d7/a0-a6
-    rts
+    bsr     run_image
+    move.b  (sp)+, MSTE_CACHE.w
+
+.tl_shell:
+    clr.l   -(sp)                   ; the environment: a copy of ours
+    pea     rt_cmd(pc)
+    clr.l   -(sp)
+    move.w  #5, -(sp)
+    move.w  #GEMDOS_Pexec, -(sp)
+    trap    #1
+    lea     16(sp), sp
+    tst.l   d0
+    bmi.s   .tl_end
+    move.l  d0, a0
+    move.l  EXEC_OS.w, 8(a0)        ; p_tbase: the shell
+    clr.l   -(sp)
+    move.l  a0, -(sp)
+    clr.l   -(sp)
+    move.w  #4, -(sp)
+    move.w  #GEMDOS_Pexec, -(sp)
+    trap    #1
+    lea     16(sp), sp
+.tl_end:
+    move.w  #GEMDOS_Pterm0, -(sp)
+    trap    #1
 
 ; Load program d0 of the blob and run it, as TOS runs one from a disk: a
 ; basepage over the largest free block (Pexec 5), its text and data
@@ -1768,6 +1822,14 @@ res_prev:
 res_mste:
     dc.b    0                       ; non-zero on a Mega STE (res_tick)
     even
+; exec_os while the hardware tests are to run (.uf_exit): on to
+; test_launch, in the cartridge, which doesn't move. userfw.ld links the
+; image from 0, so its labels are offsets into the cartridge.
+res_exec:
+    lea     resident_start(pc), a3
+    jmp     ROM4_BASE+test_launch
+res_exec_os:
+    dc.l    0                       ; TOS's exec_os: the shell
 res_pkt:
     dc.b    0,0,0,0
     even

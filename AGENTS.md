@@ -379,15 +379,18 @@ The firmware carries SBEXIT, SBTEST and SBYM and runs them itself, so a hardware
   - Each run is appended to `/SIDEBLASTER/TESTLOG.TXT`: a header line with the version, then every line the programs print. A debug build also prints them on the UART as `TEST:`.
 - **How:**
   - On the way out, `exitToGemDesktop` copies `selftest_images.h` into the window at `$6800-$C17F`, between the OPL's ring and the framebuffer. It clears the ack (slot 10) and sets the flag (slot 9).
-  - After the hook and the cookies are in, the installer loads each program from the window the way TOS loads one from a disk (`run_image`):
-    - Pexec 5;
-    - copy the text and data in;
-    - clear the BSS;
-    - relocate;
-    - Pexec 4;
-    - Mfree the environment and the basepage.
-  - It runs SBEXIT, then SBTEST where the resident has a DMA buffer, or SBYM where it has none. They run before AUTO and GEM.
-  - A Mega STE always boots at 8 MHz without its cache. So there, SBTEST runs a second time at 16 MHz with the cache on (`$FFFF8E21` = 3). Each run starts with a "Mega STE at N MHz, its cache on/off" line. The installer puts the setting back afterwards.
+  - The installer doesn't run the tests itself. It points `exec_os` (`$4FE`) at `res_exec`, and so at `test_launch`, which TOS starts after AUTO as its shell.
+  - `test_launch` is a process in user mode that owns all free memory, with its basepage at `4(sp)`:
+    1. It takes supervisor mode on a stack inside its own memory, puts `exec_os` back, and shrinks that memory to 1.25 KB.
+    2. It loads each program from the window the way TOS loads one from a disk (`run_image`): Pexec 5, copy the text and data in, clear the BSS, relocate, Pexec 4, then Mfree the environment and the basepage.
+    3. It starts the real shell as its child, the way TOS starts it: Pexec 5 with `p_tbase` set to the old `exec_os`, then Pexec 4. If the shell ever ends, so does `test_launch`.
+  - It runs SBEXIT, then SBTEST where the resident has a DMA buffer, or SBYM where it has none.
+  - A Mega STE always boots at 8 MHz without its cache. So there, SBTEST runs a second time at 16 MHz with the cache on (`$FFFF8E21` = 3), and the setting is put back afterwards. Each run starts with a "Mega STE at N MHz, its cache on/off" line.
+  - **Why not run them from CA_INIT, as the first version did:** TOS 2.06 gives every program the top of the boot stack (`$3DE8`) as its supervisor stack. So a program's interrupts overwrite everything on that stack below the top: TOS's frames that called CA_INIT, main.s's, and the installer's.
+    - When SBTEST ended, the installer returned into the hook's leftovers: 3 bombs on the Mega STE, 4 bombs or a halted CPU in EmuMD.
+    - EmuTOS gives a program a stack below its caller's, so it never showed up there, and nothing on EmuMD's STE was wrong.
+    - TOS 1.04 and 1.62 put their tops just as close (`$378A`, `$37CA`). md-devops' Runner has the same exposure, but never returns.
+  - **Before trusting a boot-time change, look at the final screenshot**, not just the console. The first EmuMD run of these tests on TOS 2.06 had bombs on the screen that the PASS lines didn't show.
 - **The log protocol** (`APP_TEST_LOG $5860`, `say` in `blaster/test/sbtest.h`):
   - Each line is a frame holding its number, its length and its text.
   - The RP writes a line whose number it hasn't taken yet, and always echoes the number in slot 10.
@@ -398,8 +401,10 @@ The firmware carries SBEXIT, SBTEST and SBYM and runs them itself, so a hardware
   - `target/atarist/build.sh` builds the stripped programs (`make -C target/atarist/blaster selftest`, into `blaster/dist/selftest/`).
   - It then regenerates `rp/src/include/selftest_images.h` with `blaster/tools/selftest_blob.py`, and exits 8 if either step fails.
   - The header is kept in the tree, as `target_firmware.h` is, so the EmuMD builds don't need to rebuild it.
-  - It is 20,046 of the window's 22,912 bytes; `_Static_assert`s in `emul.c` check that it fits. The cartridge, loader included, is 6,014 of 8,192 bytes.
-- **Verified** in EmuMD, on the STE and on a plain ST, with `--sd` pointing at a folder that holds the trigger: the log matches the console line for line.
+  - It is 20,046 of the window's 22,912 bytes; `_Static_assert`s in `emul.c` check that it fits. The cartridge, loader included, is 6,146 of 8,192 bytes.
+- **Verified:**
+  - In EmuMD, with `--sd` pointing at a folder that holds the trigger, on an STE (TOS 2.06 and EmuTOS), a Mega STE (TOS 2.06) and a plain ST (TOS 1.04). Every check passes, the log matches the console line for line, and each run ends at a clean desktop, the Mega STE back at 8 MHz.
+  - On a Mega STE, the version that ran from CA_INIT: every check passed at 8 MHz and at 16 MHz with the cache on, then 3 bombs. The `exec_os` launch is not yet tried on hardware.
 
 ## Orb, an OPL3 demo (`examples/opl3demo/`)
 
