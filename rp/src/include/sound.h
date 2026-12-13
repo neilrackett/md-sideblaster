@@ -39,6 +39,9 @@
 #define SOUND_HDR_BAD 6     /* our frames that failed their checksum */
 #define SOUND_HDR_OPENS 7   /* sessions started */
 #define SOUND_HDR_WORST 8   /* the latest write, in frames (diagnostic) */
+#define SOUND_HDR_SPEED 9   /* samples core 1 rendered a ms, the last second */
+#define SOUND_HDR_SLOWEST 10 /* the lowest SOUND_HDR_SPEED so far */
+#define SOUND_HDR_GAP 11    /* longest between two reads of ROM3, in ms */
 #define SOUND_MAGIC 0x5342  /* 'SB' */
 #define SOUND_VERSION 2
 

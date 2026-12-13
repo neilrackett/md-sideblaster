@@ -165,8 +165,13 @@ target_sources(${PROJECT_NAME} PRIVATE
 # Unchanged, so its warnings are left alone.
 set(OPL_SOURCES ${CMAKE_CURRENT_LIST_DIR}/opl/dbopl.c)
 target_sources(${PROJECT_NAME} PRIVATE ${OPL_SOURCES})
+# Built for speed, as is sound.c, which drives it: the rest is -Os, which
+# keeps dbopl's small per-sample helpers from being inlined. Both run from
+# RAM (memmap_rp.ld).
 set_source_files_properties(${OPL_SOURCES} PROPERTIES COMPILE_OPTIONS
-        "-Wno-unused-function;-Wno-unused-variable;-Wno-unused-but-set-variable;-Wno-sign-compare")
+        "-O2;-Wno-unused-function;-Wno-unused-variable;-Wno-unused-but-set-variable;-Wno-sign-compare")
+set_source_files_properties(${CMAKE_CURRENT_LIST_DIR}/sound.c PROPERTIES
+        COMPILE_OPTIONS "-O2")
 
 # Create map/bin/hex/uf2 files
 pico_add_extra_outputs(${PROJECT_NAME})

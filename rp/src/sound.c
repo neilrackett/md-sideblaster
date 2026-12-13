@@ -486,6 +486,10 @@ static void sample(uint16_t s) {
 static void core1Main(void) {
   uint32_t busy = 0, peak = 0;
   uint32_t windowStart = time_us_32();
+  /* how fast the chip renders, and the longest core 1 went without
+   * reading the ST's frames: on hardware, whether it keeps up */
+  uint32_t renderUs = 0, rendered = 0, slowest = 0xFFFF, gap = 0;
+  uint32_t lastPoll = windowStart;
 
 #if PICO_ON_DEVICE
   flash_safe_execute_core_init();
@@ -496,6 +500,11 @@ static void core1Main(void) {
   while (true) {
     uint32_t t0 = time_us_32();
 
+    if (t0 - lastPoll > gap) {
+      gap = t0 - lastPoll;
+      header()[SOUND_HDR_GAP] = (uint16_t)(gap / 1000u);
+    }
+    lastPoll = t0;
     commemul_pollFrom(&rom3Idx, sample);
     /* Signed, and from after the poll: a frame stamped during it is
      * later than t0, and an unsigned t0 - lastFrameUs would wrap to an
@@ -505,7 +514,12 @@ static void core1Main(void) {
       chipReset();
       DPRINTF("sound: closed\n");
     }
-    if (streamOpen) fill();
+    if (streamOpen) {
+      uint32_t s0 = samples, f0 = time_us_32();
+      fill();
+      renderUs += time_us_32() - f0;
+      rendered += samples - s0;
+    }
 
     uint32_t t1 = time_us_32();
     busy += t1 - t0;
@@ -514,7 +528,15 @@ static void core1Main(void) {
       if (load > peak) peak = load;
       header()[SOUND_HDR_LOAD] = (uint16_t)load;
       header()[SOUND_HDR_PEAK] = (uint16_t)peak;
+      if (rendered >= 2000u && renderUs > 0) {
+        uint32_t speed = (uint32_t)((uint64_t)rendered * 1000u / renderUs);
+        if (speed < slowest) slowest = speed;
+        header()[SOUND_HDR_SPEED] = (uint16_t)speed;
+        header()[SOUND_HDR_SLOWEST] = (uint16_t)slowest;
+      }
       busy = 0;
+      renderUs = 0;
+      rendered = 0;
       windowStart = t1;
     }
     busy_wait_us_32(250);
@@ -534,7 +556,7 @@ void sound_start(void) {
   Chip__Setup(&chip, SOUND_RATE); /* a session's open resets it */
 
   /* everything 0, magic too: core 1 sets it once it is reading ROM3 */
-  for (unsigned i = 0; i <= SOUND_HDR_WORST; i++) h[i] = 0;
+  for (unsigned i = 0; i <= SOUND_HDR_GAP; i++) h[i] = 0;
   h[SOUND_HDR_VERSION] = SOUND_VERSION;
   memset((void *)window(SOUND_LEVELS_OFFSET), 0,
          SOUND_LEVEL_RECORDS * SOUND_LEVEL_SIZE);

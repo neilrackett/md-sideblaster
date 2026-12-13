@@ -141,7 +141,12 @@ pattern; it was reworked by milestones 4 and 7.
 
 ### 3. Hardware check on the Mega STE and TT (next; needs the hardware)
 
-Flash a debug UF2 (`SKIP_VERSION_BUMP=1 ./build.sh pico_w debug <uuid>`),
+**So far, on the Mega STE (v2.0.0-v2.0.1):**
+- **Stutter at any speed.** SBTEST passed every check, but showed a core 1 peak of 994 per mille and 20 sessions: the stream dropped and reopened. Firmware B (dbopl and `sound.c` at `-O2`, run from RAM) is the first try at a fix.
+- **Silence with the cache on**, from the cache keeping copies of cartridge reads. The resident now turns the cache off for each tick (AGENTS.md, "The Mega STE cache").
+- **Both are checked by the firmware's built-in tests** (AGENTS.md, "Hardware tests in the firmware"). Put `/SIDEBLASTER/RUNTESTS` on the SD card, boot, and read `/SIDEBLASTER/TESTLOG.TXT`. On a Mega STE, SBTEST runs at 8 MHz, then again at 16 MHz with the cache on.
+
+By hand: flash a debug UF2 (`SKIP_VERSION_BUMP=1 ./build.sh pico_w debug <uuid>`),
 ESC to the desktop, then:
 
 1. **SBTEST.PRG:** its PASS lines, then the load and peak per mille.
@@ -223,6 +228,30 @@ BLASTER gets `backend_md` in place of the 68000 replay:
 - **MiNT and MagiC:** check that `$8`'s XBRA chain still reaches `SBLA`.
   This needs images.
 - **Speed, if needed:** an asm fast path in the decoder.
+
+### 11. MPU-401 and General MIDI through the OPL3 (after milestone 3)
+
+MIDI from programs, played as General MIDI on the OPL3 we already run, as
+a Sound Blaster's FM chip plays MIDI. From the review of xrip/pico-386 on
+2026-12-13.
+- **The RP's part:** Chocolate Doom's `i_oplmusic.c` (GPL-2.0-or-later, the
+  project our dbopl comes from) turns MIDI events into OPL writes with a
+  GENMIDI bank; Freedoom's `GENMIDI` (BSD) is about 12 KB. Voices are the
+  OPL3's 18 channels. It adds almost no rendering cost, so it needs only
+  core 1 keeping up with the OPL3 itself.
+- **The ST's part:**
+  - `midi_write(byte)` in `adlib.h`'s style, and an MPU-401 UART-mode shim on
+    `$330`/`$331` for ported PC games;
+  - optionally, hooks on BIOS `Bconout(3)` and XBIOS `Midiws`, so ST MIDI
+    software plays through the cartridge. Programs that write the MIDI ACIA
+    directly bypass them, as with `joyvec`.
+  - MIDI goes through the same timed stream as OPL writes, with
+    `adlib_delay_us`.
+- **Not pico-386's way:** its sampled GM synth needs an RP2350, 16 MB of
+  flash and a bank packed from Microsoft's `gm.dls`, which we can't ship.
+  Its default synth is sine and noise, and its OPL is emu8950 without drums.
+- **Testing:** an ST program that plays a short MIDI file through it, and an
+  EmuMD recording checked as SBTEST's are.
 
 ### 10. Release (final milestone)
 

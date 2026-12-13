@@ -17,18 +17,160 @@
 #include <mint/osbind.h>
 #include <stdint.h>
 
+#include "../../../../rp/src/include/selftest.h"
 #include "../../../../rp/src/include/sound.h"
 #define ADLIB_IMPLEMENTATION /* each test is one file */
 #include "../src/adlib.h"
-
-/* the RP's sound header, as the ST sees it */
-#define SB_HEADER ((volatile uint16_t *)(0xFA0000UL + SOUND_HEADER_OFFSET))
 
 #define P_COOKIES (*(uint32_t *volatile *)0x5A0)
 
 static int failures;
 
-static inline void say(const char *s) { (void)Cconws(s); }
+/* ---- cookies ------------------------------------------------------- */
+
+static uint32_t cookieId, cookieValue;
+
+static inline long findCookie(void) {
+  const uint32_t *c = P_COOKIES;
+
+  for (; c && c[0]; c += 2)
+    if (c[0] == cookieId) {
+      cookieValue = c[1];
+      break;
+    }
+  return 0;
+}
+
+/* A cookie's value, or 0 when there is none. */
+static inline uint32_t cookie(uint32_t id) {
+  cookieId = id;
+  cookieValue = 0;
+  (void)Supexec(findCookie);
+  return cookieValue;
+}
+
+/* ---- the cartridge ------------------------------------------------- */
+
+/* A Mega STE's cache keeps copies of what the cartridge said: reads come
+ * back stale, and ROM3 words never reach the RP (MSTE_CACHE in userfw.s).
+ * So every read of the window, and every word sent, is made in supervisor
+ * mode with the cache off. */
+#define MSTE_CACHE (*(volatile uint8_t *)0xFFFF8E21UL)
+#define MCH_MEGASTE 0x00010010UL
+
+static int mste = -1; /* a Mega STE: looked up by the first read */
+static uint8_t msteWas;
+
+/* In supervisor mode: a Mega STE's cache off, as it was in msteWas. */
+static inline void cacheOff(void) {
+  if (mste <= 0) return;
+  msteWas = MSTE_CACHE;
+  MSTE_CACHE = (uint8_t)(msteWas & ~1);
+}
+
+static inline void cacheBack(void) {
+  if (mste > 0) MSTE_CACHE = msteWas;
+}
+
+static uint32_t cartAt;
+static uint16_t cartWord;
+
+static inline long cartRead(void) {
+  cacheOff();
+  cartWord = *(volatile uint16_t *)cartAt;
+  cacheBack();
+  return 0;
+}
+
+/* The word of the window at an offset from $FA0000. Called often: once
+ * in the program, not inlined at every call. */
+static __attribute__((noinline, unused)) uint16_t cart(uint32_t offset) {
+  if (mste < 0) mste = cookie(0x5F4D4348L) == MCH_MEGASTE; /* _MCH */
+  cartAt = 0xFA0000UL + offset;
+  (void)Supexec(cartRead);
+  return cartWord;
+}
+
+/* a word of the RP's sound header */
+#define SB_HDR(i) cart(SOUND_HEADER_OFFSET + 2u * (i))
+
+/* ---- the firmware's built-in tests (selftest.h) --------------------- */
+
+/* Run by the firmware's built-in tests, every line said also goes to the
+ * RP, which writes it to the SD card's test log. logStart() turns this on
+ * once the cartridge is known to be there: the flag is read from it. */
+#define SELFTEST_FLAG                                                    \
+  (cart(SELFTEST_SHARED_VARIABLES + SELFTEST_FLAG_SLOT * 4 + 2) & 0xFF)
+#define SELFTEST_ACK                                                     \
+  cart(SELFTEST_SHARED_VARIABLES + SELFTEST_ACK_SLOT * 4 + 2)
+
+static int logOn, logLen;
+static uint16_t logSeq;
+static char logLine[SELFTEST_LINE_MAX + 1];
+
+/* Lines are numbered on from the RP's last (selftest.h). */
+static inline void logStart(void) {
+  logOn = SELFTEST_FLAG != 0;
+  logSeq = SELFTEST_ACK;
+}
+
+/* One word to the RP: a read at its value from the middle of ROM3, as the
+ * resident's res_send sends them. */
+static inline void rom3(uint16_t w) {
+  (void)*(volatile uint8_t *)(0xFB8000L + (int16_t)w);
+}
+
+/* The line so far as an APP_TEST_LOG command, in supervisor mode with
+ * interrupts masked: the resident's hook sends the OPL's frames over ROM3
+ * from an interrupt, and one landing inside a line would garble both.
+ * A Mega STE's cache is off meanwhile. */
+static inline long logSendMasked(void) {
+  uint16_t n = (uint16_t)((logLen + 1) & ~1);
+  uint16_t size = (uint16_t)(8 + n), sum, i, sr;
+
+  __asm__ volatile("move.w %%sr,%0\n\tori.w #0x700,%%sr" : "=d"(sr) : : "memory");
+  cacheOff();
+  rom3(0xABCD);
+  rom3(APP_TEST_LOG);
+  rom3(size);
+  rom3(0); /* the token */
+  rom3(0);
+  rom3(logSeq);
+  rom3((uint16_t)logLen);
+  sum = (uint16_t)(APP_TEST_LOG + size + logSeq + logLen);
+  for (i = 0; i < n; i += 2) {
+    uint16_t w = (uint16_t)((uint8_t)logLine[i] << 8 | (uint8_t)logLine[i + 1]);
+    rom3(w);
+    sum = (uint16_t)(sum + w);
+  }
+  rom3(sum);
+  cacheBack();
+  __asm__ volatile("move.w %0,%%sr" : : "d"(sr) : "memory");
+  return 0;
+}
+
+/* Send the line, numbered, until the RP echoes its number: up to five
+ * times, 200 ms apart (selftest.h). */
+static inline void logSend(void) {
+  int tries, t;
+
+  logLine[logLen] = 0; /* the pad byte of an odd length */
+  logSeq++;
+  for (tries = 0; tries < 5 && SELFTEST_ACK != logSeq; tries++) {
+    (void)Supexec(logSendMasked);
+    for (t = 0; t < 10 && SELFTEST_ACK != logSeq; t++) Vsync();
+  }
+  logLen = 0;
+}
+
+static inline void say(const char *s) {
+  (void)Cconws(s);
+  if (!logOn) return;
+  for (; *s; s++) {
+    if (*s == '\n') logSend();
+    else if (*s != '\r' && logLen < SELFTEST_LINE_MAX) logLine[logLen++] = *s;
+  }
+}
 
 static inline void sayDec(long v) {
   char b[12];
@@ -53,27 +195,78 @@ static inline void check(int ok, const char *what) {
   if (!ok) failures++;
 }
 
-/* ---- cookies ------------------------------------------------------- */
-
-static uint32_t cookieId, cookieValue;
-
-static inline long findCookie(void) {
-  const uint32_t *c = P_COOKIES;
-
-  for (; c && c[0]; c += 2)
-    if (c[0] == cookieId) {
-      cookieValue = c[1];
-      break;
-    }
+static inline long readMste(void) {
+  msteWas = MSTE_CACHE;
   return 0;
 }
 
-/* A cookie's value, or 0 when there is none. */
-static inline uint32_t cookie(uint32_t id) {
-  cookieId = id;
-  cookieValue = 0;
-  (void)Supexec(findCookie);
-  return cookieValue;
+/* On a Mega STE, its speed and cache: the built-in tests run SBTEST at
+ * both settings there (userfw.s run_tests). */
+static inline void sayMste(void) {
+  if (mste <= 0) return;
+  (void)Supexec(readMste);
+  say(msteWas & 2 ? "Mega STE at 16 MHz, its cache " : "Mega STE at 8 MHz, its cache ");
+  say(msteWas & 1 ? "on\r\n" : "off\r\n");
+}
+
+/* What the RP says of itself: core 1's load (per mille, over the last
+ * second, and its peak), writes played after their time, our frames
+ * that failed their checksum, sessions opened, and the latest a write
+ * has been, in samples. On hardware these say whether core 1 keeps up. */
+static inline void sayRp(const char *who) {
+  say(who);
+  say(": core 1 load ");
+  sayDec(SB_HDR(SOUND_HDR_LOAD));
+  say(" per mille, peak ");
+  sayDec(SB_HDR(SOUND_HDR_PEAK));
+  say("; late writes ");
+  sayDec(SB_HDR(SOUND_HDR_LATE));
+  say(", worst ");
+  sayDec(SB_HDR(SOUND_HDR_WORST));
+  say("\r\n");
+  say(who);
+  say(": bad frames ");
+  sayDec(SB_HDR(SOUND_HDR_BAD));
+  say("; sessions ");
+  sayDec(SB_HDR(SOUND_HDR_OPENS));
+  say("; longest without reading frames ");
+  sayDec(SB_HDR(SOUND_HDR_GAP));
+  say(" ms\r\n");
+  say(who);
+  say(": renders ");
+  sayDec(SB_HDR(SOUND_HDR_SPEED));
+  say(" samples a ms, slowest ");
+  sayDec(SB_HDR(SOUND_HDR_SLOWEST));
+  say(" (the DMA needs 25)\r\n");
+}
+
+/* The results need 80 columns: on a colour monitor, medium resolution,
+ * with its text colour (3) set to low resolution's (15), as the
+ * cartridge's own terminal does. screenEnd puts both back. */
+static int16_t oldRez = -1, oldColour3;
+
+static inline void screenStart(void) {
+  int16_t ink;
+
+  if (Getrez() != 0) return;
+  oldRez = 0;
+  ink = (int16_t)Setcolor(15, -1);
+  oldColour3 = (int16_t)Setcolor(3, -1);
+  (void)Setscreen(-1L, -1L, 1);
+  (void)Setcolor(3, ink);
+}
+
+/* Built for hardware (-DHW_PAUSE), wait for a key first, so the results
+ * stay on the screen; the emulator's tests run unattended. */
+static inline void screenEnd(void) {
+  if (logLen) logSend();
+#ifdef HW_PAUSE
+  say("Press a key\r\n");
+  (void)Cnecin();
+#endif
+  if (oldRez < 0) return;
+  (void)Setscreen(-1L, -1L, oldRez);
+  (void)Setcolor(3, oldColour3);
 }
 
 /* ---- the levels, watched while playing ----------------------------- */

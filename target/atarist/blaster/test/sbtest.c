@@ -39,12 +39,16 @@ int main(void) {
   long s1, s2;
   int i;
 
+  screenStart();
   if (!adlib_init() || !(adlib_api->flags & BLASTER_FLAG_OPL3)) {
     say("SBTEST: no MD/SideBlaster OPL3 (SBLA version 3)\r\n");
     say("SBTEST-DONE 1\r\n");
+    screenEnd();
     return 1;
   }
-  check(SB_HEADER[SOUND_HDR_MAGIC] == SOUND_MAGIC, "the RP's sound header is there");
+  logStart();
+  sayMste();
+  check(SB_HDR(SOUND_HDR_MAGIC) == SOUND_MAGIC, "the RP's sound header is there");
 
   /* SBEXIT, before us in AUTO, opened the device and ended without
    * closing it: by now the DMA should be stopped. */
@@ -74,6 +78,7 @@ int main(void) {
   if (adlib_open() != 0) {
     check(0, "open");
     say("SBTEST-DONE 1\r\n");
+    screenEnd();
     return 1;
   }
   lastSeq = adlib_levels()->seq;
@@ -110,7 +115,7 @@ int main(void) {
   sayDec(maxLevel);
   say(", channel 0 ");
   sayDec(maxChan0);
-  say(", bass ");
+  say("\r\nSBTEST: max bass ");
   sayDec(maxBass);
   say(", treble ");
   sayDec(maxTreble);
@@ -122,17 +127,12 @@ int main(void) {
   check(maxBeat > 100, "and the bass drum as a beat");
 
   adlib_close();
-  say("SBTEST: core 1 load ");
-  sayDec(SB_HEADER[SOUND_HDR_LOAD]);
-  say(" per mille, peak ");
-  sayDec(SB_HEADER[SOUND_HDR_PEAK]);
-  say("; late writes ");
-  sayDec(SB_HEADER[SOUND_HDR_LATE]);
-  say("\r\n");
-  check(SB_HEADER[SOUND_HDR_LATE] < 4, "no write was played after its time");
+  sayRp("SBTEST");
+  check(SB_HDR(SOUND_HDR_LATE) < 4, "no write was played after its time");
 
   say("SBTEST-DONE ");
   sayDec(failures);
   say("\r\n");
+  screenEnd();
   return failures;
 }

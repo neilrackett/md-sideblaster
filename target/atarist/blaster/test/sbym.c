@@ -120,13 +120,17 @@ int main(void) {
                                       "a 12.5 kHz stream"};
   int i;
 
+  screenStart();
   if (!adlib_init() || adlib_api->version < 4 ||
       !(adlib_api->flags & BLASTER_FLAG_YM)) {
     say("SBYM: no MD/SideBlaster YM output (SBLA version 4)\r\n");
     say("SBYM-DONE 1\r\n");
+    screenEnd();
     return 1;
   }
-  check(SB_HEADER[SOUND_HDR_MAGIC] == SOUND_MAGIC, "the RP's sound header is there");
+  logStart();
+  sayMste();
+  check(SB_HDR(SOUND_HDR_MAGIC) == SOUND_MAGIC, "the RP's sound header is there");
   check(!(cookie(0x5F534E44L) & 2), "this ST has no DMA sound"); /* _SND */
 
   /* SBEXIT, before us in AUTO, opened the device and ended without
@@ -169,7 +173,8 @@ int main(void) {
   for (i = 0; i < 25; i++) Vsync();
   check(ymQuiet(), "closing leaves the YM silent");
 
-  check(SB_HEADER[SOUND_HDR_LATE] < 4, "no write was played after its time");
+  sayRp("SBYM");
+  check(SB_HDR(SOUND_HDR_LATE) < 4, "no write was played after its time");
 
   /* what each costs */
   idle = bench();
@@ -193,5 +198,6 @@ int main(void) {
   say("SBYM-DONE ");
   sayDec(failures);
   say("\r\n");
+  screenEnd();
   return failures;
 }

@@ -217,7 +217,7 @@ The pieces below are hard-won and non-obvious — read before touching the comma
 - `main.s` `check_commands`: `CMD_START` does `bne .no_start / bsr rom_function / bra bypass`. `rom_function` runs the installer **once** via a **PC-relative** `userfw_installed` guard — an absolute sentinel write here would bus-error. `boot_gem` is just `rts`; the cartridge runs as `CA_INIT` (header bit 27), the stack is balanced through `pre_auto`→relocation→print-loop, so `rts` returns to TOS and continues to the desktop. `main.s` also has an early CA_INIT `cmp #CMD_BOOT_GEM; beq boot_gem` so a warm ST reset (RP keeps the sentinel latched) goes straight to the desktop with the pad. `emul_start` **zeroes the sentinel before `init_romemul`** so a stale `CMD_BOOT_GEM` in SRAM can't make the first boot skip the terminal (`chandler_init` zeroes only the reserved slot, not the sentinel).
 
 ### Shared-variable byte order
-`firmware.py` packs little-endian words and the cartridge bus per-word swap cancels at the word-**value** level, so `SET_SHARED_VAR(idx, V)` makes the m68k `move.l SHARED_VARIABLES+idx*4` read back `V`. Slots used: **3** = joystick byte (LSB at `$FA201F`), **4** = connected flag (`$FA2023`), **5** = mouse packet (`$FA2024`), **6** = VBL/ETV hook flag (`$FA202B`), **7** = joystick-enabled flag (`$FA202F`, exit banner only), **8** = Xpad-enabled flag (`$FA2033`, read by the userfw cookie installer and the exit banner). A direct inline store must match SET_SHARED_VAR's layout: low word at `slot+2`, high word at `slot+0`.
+`firmware.py` packs little-endian words and the cartridge bus per-word swap cancels at the word-**value** level, so `SET_SHARED_VAR(idx, V)` makes the m68k `move.l SHARED_VARIABLES+idx*4` read back `V`. Slots used: **3** = joystick byte (LSB at `$FA201F`), **4** = connected flag (`$FA2023`), **5** = mouse packet (`$FA2024`), **6** = VBL/ETV hook flag (`$FA202B`), **7** = joystick-enabled flag (`$FA202F`, exit banner only), **8** = Xpad-enabled flag (`$FA2033`, read by the userfw cookie installer and the exit banner), **9** = run the hardware tests (`$FA2037`), **10** = the test log lines taken (low word at `$FA203A`; see "Hardware tests in the firmware"). A direct inline store must match SET_SHARED_VAR's layout: low word at `slot+2`, high word at `slot+0`.
 
 ### "No terminal on boot" — disambiguate three distinct causes (healthy UART each)
 1. **Desktop loads but broken/corrupt** (cursor jumps, unusable) → **mouse-flood**: `writeBtMouseState` must gate on `st.connected` (has regressed twice).
@@ -238,6 +238,23 @@ Publishing the hook-mode flag via a `static void writeHookMode()` **helper funct
 - **One `-O` only**: several break on an EmuMD/Hatari option-joining bug.
 - **Host builds need host-safe code:** cartridge-window addresses are `uintptr_t`, not `uint32_t` (`chandler.c`, `display.c`, `emul.c`): the same width on the RP2040, whole on a 64-bit host. `tprotocol.h`'s `strh` is behind `__arm__`. `network_scan()` has no nested functions. `u8g2_d_setup.c` is left out of the host build (it names drivers this u8g2 lacks; the device's linker drops it). Offsets computed as `(uint32_t)&sym - XIP_BASE` are fine: they wrap back to the right value.
 - `controller_init()`'s `initialized` guard survives an EmuMD reboot (statics persist there), so a reboot that is not to the Booster would leave Bluetooth down in the emulator. Real hardware resets the chip, so this is emulator-only.
+
+### The Mega STE cache (`userfw.s`, `sbtest.h`)
+- **The problem:** with a Mega STE's cache on (`$FFFF8E21` bit 0, which programs that want speed turn on), the cache keeps copies of what the cartridge said.
+  - Reads of the window come back stale.
+  - Repeated ROM3 words never reach the RP.
+  - On hardware, Orb at 16 MHz with the cache went silent, apart from the odd spike. md-devops (GEMDRIVE, the Runner) hit the same thing on its Mega STE.
+- **Why EmuMD can't show it:** Hatari's cache leaves the cartridge out (`MegaSTE_Cache_Addr_Cacheable` in `hatari/src/m68000.c`).
+- **The fix, as md-devops does it:**
+  - The installer finds `_MCH` = `$00010010`, turns the cache off while it works, and puts the byte back at `.uf_done`. After a warm reset, a Mega STE can still have its cache on.
+  - On a Mega STE it sets `res_mste`. `res_tick` then wraps every hook tick: it pushes the byte, does `bclr #0`, does the work, and puts the byte back.
+  - The CPU speed is never touched. Turning the cache off empties it, so a program gets it back cold 50 times a second, a small cost.
+- **The test programs** read the window only through `cart()` (`SB_HDR`, `SELFTEST_FLAG`, `SELFTEST_ACK`), and send their log lines with the cache off. Both happen in supervisor mode.
+- **Not covered:** the stream output's Timer A interrupt reads the ring itself, at every sample. So `ADLIB_OUT_STREAM` on a Mega STE with its cache on would play stale samples. AUTO picks the DMA there, so only a program that asks for the stream gets it.
+- **Reproduced in a patched Hatari.** One line in `MegaSTE_Cache_Addr_Cacheable` made reads of `$FA0000-$FBFFFF` cacheable, in a local copy of EmuMD's Hatari passed to `mdfw run --hatari`; the fork itself is unchanged. The built-in tests then ran on a Mega STE under TOS 2.06.
+  - Without `res_tick`: SBTEST at 16 MHz with the cache on gave levels of 0, and "show the notes" and "the bass drum" failed. That is the hardware's silence.
+  - With it: every check passed, with one session per program.
+- **Unverified on hardware.** The built-in tests run SBTEST a second time at 16 MHz with the cache on, to check it.
 
 ### Mouse speed is per injection
 `SIDEPAD_MOUSE_MAX_SPEED_VBL` and `_ETV` are pixels per injection at full deflection, so the cursor's real speed is that times the hook's rate: 50 Hz on ETV, the display's rate on VBL (50, 60 or 71 Hz). Both were tuned by hand at 20 while ETV wrongly injected at 12.5 Hz (see above). VBL stays 20 (1000 pixels a second at 50 Hz). ETV is now 5, the same 250 pixels a second it was tuned at. They are separate because they were tuned separately. Fractions of a pixel are carried from frame to frame (`mouseAxisDelta`), because at 50 Hz whole pixels alone would make the slowest speed 50 pixels a second. Retune on hardware if it feels wrong; anything timed in real seconds should use `_hz_200`, as rumble does.
@@ -340,6 +357,7 @@ An OPL3 (and so an OPL2, drums included) for ported games, played by the RP and 
   - **The idle check must be signed and taken after the poll.** `t0 - lastFrameUs`, with `t0` read before the poll and `lastFrameUs` stamped during it, wrapped to an age of hours on every big frame. The stream then closed and reset the chip mid-song. On hardware the microsecond clock moves during almost every poll.
   - **The parser drops a size no frame can have.** A lost ROM3 sample can put a payload word in the size field; read on for 32K words and it swallows every frame meanwhile. Core 0's `tprotocol_parse` sees our frames too (`chandler_ignore` drops them only once parsed), so it has the same check, against `MAX_PROTOCOL_PAYLOAD_SIZE`, rather than writing past its payload.
   - `SOUND_HDR_BAD` counts our frames that failed their checksum. `SOUND_HDR_OPENS` counts sessions: more than one per program run means the stream dropped.
+  - Whether core 1 keeps up on hardware: `SOUND_HDR_SPEED` and `SLOWEST` are samples rendered a millisecond (the DMA needs 25), and `GAP` is the longest it went without reading the ST's frames, in ms. SBTEST and SBYM print them.
 - **Testing.**
   - `make -C rp/test test` includes `sbstream_test.c`: the timing (560 Hz ticks through a 50 Hz hook, no-delay programs, a slow start, reordering, overflow) and the levels. And `ymconv_test.c`: the notes' pitch, loudness, the loudest three, a released note going, a voice keeping its channel, and the hi-hat as noise, through the same dbopl.
   - **A slow start used to move the first note.** A program that opens, then prints or loads before its music, has a stream time that stands still for a few frames. The anchor taken from the first frame was a tick off, and smoothing walked it into place while the first note went out. Until the stream time first moves, the RP now follows now on every frame (`sbstream`'s `moved`).
@@ -348,6 +366,40 @@ An OPL3 (and so an OPL2, drums included) for ported games, played by the RP and 
   - SBTEST and SBYM share their helpers, notes and drums through `blaster/test/sbtest.h`, which takes the RP's header layout from `sound.h`; the two checkers share `emu/sbaudio.py`.
   - **Don't trust timing from a fast-forwarded EmuMD.** `mdfw run --headless` turns fast-forward on. Core 1 is a free host thread that falls behind emulated time, so writes go late, and ROM3 samples can be lost from EmuMD's 4096-entry history. Add `-- --fast-forward off` for real time. `emu/sbtest.sh` is short enough not to mind. `emu/sbymtest.sh` runs in real time: the notes are rendered only 40 ms ahead, and a fast-forwarded ST outruns them.
   - Hatari turns the DMA's start into 30 ms of DC on its output; `sbtest.py` looks past it.
+
+## Hardware tests in the firmware (`selftest.h`, `emul.c`, `userfw.s`)
+
+The firmware carries SBEXIT, SBTEST and SBYM and runs them itself, so a hardware check needs an SD card and nothing else: no floppy, no serial cable.
+
+- **To run them:**
+  - Put a file named `/SIDEBLASTER/RUNTESTS` on the SD card. Its contents don't matter.
+  - Boot. The setup screen counts down "Tests in 10s", and no pad is needed.
+  - A key cancels the countdown; ESC still runs the tests later.
+  - They run on every boot while the file is there.
+  - Each run is appended to `/SIDEBLASTER/TESTLOG.TXT`: a header line with the version, then every line the programs print. A debug build also prints them on the UART as `TEST:`.
+- **How:**
+  - On the way out, `exitToGemDesktop` copies `selftest_images.h` into the window at `$6800-$C17F`, between the OPL's ring and the framebuffer. It clears the ack (slot 10) and sets the flag (slot 9).
+  - After the hook and the cookies are in, the installer loads each program from the window the way TOS loads one from a disk (`run_image`):
+    - Pexec 5;
+    - copy the text and data in;
+    - clear the BSS;
+    - relocate;
+    - Pexec 4;
+    - Mfree the environment and the basepage.
+  - It runs SBEXIT, then SBTEST where the resident has a DMA buffer, or SBYM where it has none. They run before AUTO and GEM.
+  - A Mega STE always boots at 8 MHz without its cache. So there, SBTEST runs a second time at 16 MHz with the cache on (`$FFFF8E21` = 3). Each run starts with a "Mega STE at N MHz, its cache on/off" line. The installer puts the setting back afterwards.
+- **The log protocol** (`APP_TEST_LOG $5860`, `say` in `blaster/test/sbtest.h`):
+  - Each line is a frame holding its number, its length and its text.
+  - The RP writes a line whose number it hasn't taken yet, and always echoes the number in slot 10.
+  - The ST sends the next line only once the echo comes back. Otherwise it resends after 10 VBLs, up to five times.
+  - **Why numbered and resent:** `tprotocol_parse` starts a frame over when two of its samples are more than 10 ms apart *when it processes them*. So a frame that straddles two core 0 polls is dropped without a word, and lines went missing depending on timing.
+  - **Why at IPL 7** (`logSendMasked`, through `Supexec`): the resident's hook sends OPL frames from an interrupt. A hook tick in the middle of a log frame interleaves their ROM3 samples, and both frames are lost. Anything else the ST sends over ROM3 while the OPL is open needs the same.
+- **Build:**
+  - `target/atarist/build.sh` builds the stripped programs (`make -C target/atarist/blaster selftest`, into `blaster/dist/selftest/`).
+  - It then regenerates `rp/src/include/selftest_images.h` with `blaster/tools/selftest_blob.py`, and exits 8 if either step fails.
+  - The header is kept in the tree, as `target_firmware.h` is, so the EmuMD builds don't need to rebuild it.
+  - It is 20,046 of the window's 22,912 bytes; `_Static_assert`s in `emul.c` check that it fits. The cartridge, loader included, is 6,014 of 8,192 bytes.
+- **Verified** in EmuMD, on the STE and on a plain ST, with `--sd` pointing at a folder that holds the trigger: the log matches the console line for line.
 
 ## Orb, an OPL3 demo (`examples/opl3demo/`)
 
@@ -401,6 +453,7 @@ An OPL3 (and so an OPL2, drums included) for ported games, played by the RP and 
 | Missing `CHARACTER_GAP_MS` build error | Re-add `#define CHARACTER_GAP_MS 700` to `rp/src/include/blink.h`. |
 | `ERROR: cartridge code is N bytes; limit is 8192` | m68k cartridge > 8 KB. Trim `main.s`/includes or move data into APP_BUFFERS / SHARED_VARIABLES instead of the cartridge image. |
 | `firmware.py` fails / build exits 6 | Trimmed cartridge image is odd-length. Pad `userfw.s` (trailing `dc.w $FFFF` outside the copied block) so it stays even. |
+| Build exits 8 | Building the stripped hardware tests (`make -C target/atarist/blaster selftest`) or `selftest_blob.py` failed; `selftest_images.h` was not regenerated. Scroll back to the first error. |
 | Final steps fail copying UF2 | Upstream compile failed — scroll back to the first error. |
 | ST shows garbage but commands work | `target_firmware.h` is stale — `stcmd make` likely failed silently. Confirm `target/atarist/dist/BOOT.BIN` timestamp matches the rest of `dist/`. |
 | Release build is noisy on UART | The CMake `if(NOT _DEBUG)` silent-release bug — see Build gotchas. |
