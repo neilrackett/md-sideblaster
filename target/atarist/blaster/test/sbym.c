@@ -83,9 +83,9 @@ int main(void) {
   int i;
 
   screenStart();
-  if (!adlib_init() || adlib_api->version < 4 ||
+  if (!adlib_init() ||
       !(adlib_api->flags & BLASTER_FLAG_YM)) {
-    say("SBYM: no MD/SideBlaster YM output (SBLA version 4)\r\n");
+    say("SBYM: no MD/SideBlaster YM output\r\n");
     say("SBYM-DONE 1\r\n");
     screenEnd();
     return 1;
@@ -104,7 +104,7 @@ int main(void) {
   /* the OPL's notes on the YM */
   r = adlib_open_as(BLASTER_OUT_YM, 0);
   check(r == 200, "notes: 200 register sets a second");
-  check(adlib_open_as(BLASTER_OUT_YM, 0) == -1, "and only one session");
+  check(adlib_open_as(BLASTER_OUT_YM, 0) == 200, "and again, while open");
   lastSeq = adlib_levels()->seq;
   music();
   adlib_close();

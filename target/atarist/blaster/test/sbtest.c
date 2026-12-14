@@ -23,8 +23,10 @@
  *          right only, 0.5 s; 0.3 s of silence
  *   then   A4 through the DMA at 12,517 Hz, 0.5 s; 0.3 s of silence
  *          A4 through the DMA at 6,258 Hz, 0.5 s; 0.3 s of silence
- *          E5 through the mix, which this program plays through the
- *          DMA, mono at 12,517 Hz, 0.5 s; 0.3 s of silence
+ *          E5 through the DMA at 12,517 Hz for 0.3 s, then held while
+ *          the music moves into the mix, which this program plays
+ *          through the DMA, mono at 12,517 Hz, for 0.5 s more (a gap of
+ *          about 0.1 s between); 0.3 s of silence
  *   then   silence while what each output costs is measured
  *
  * Each step is timed with adlibDelay, a VBL (20 ms) at a time, as a
@@ -130,7 +132,7 @@ int main(void) {
 
   screenStart();
   if (!adlib_init() || !(adlib_api->flags & BLASTER_FLAG_OPL3)) {
-    say("SBTEST: no MD/SideBlaster OPL3 (SBLA version 5)\r\n");
+    say("SBTEST: no MD/SideBlaster OPL3\r\n");
     say("SBTEST-DONE 1\r\n");
     screenEnd();
     return 1;
@@ -162,7 +164,7 @@ int main(void) {
   check((s2 & 0x06) == 0, "and the status says OPL3");
   check(adlib_status() == 0, "an IRQ reset clears the status");
 
-  if (adlib_open() != 0) {
+  if (adlib_open() < 0) {
     check(0, "open");
     say("SBTEST-DONE 1\r\n");
     screenEnd();
@@ -236,13 +238,21 @@ int main(void) {
   adlib_close();
   for (i = 0; i < 10; i++) Vsync();
 
-  /* The mix, through our own mixer */
-  check(adlib_open_as(ADLIB_OUT_MIX, MIX_HZ) == MIX_HZ,
-        "the mix opens at the mixer's rate");
-  for (i = 0; i < 5; i++) Vsync(); /* the session under way */
+  /* The mix, through our own mixer, as a game starts it: the music on
+   * the DMA, then the game's mixer takes the DMA, and the music moves
+   * into it, the note held across */
+  check(adlib_open_as(ADLIB_OUT_DMA, MIX_HZ) == MIX_HZ, "the DMA again");
+  sine(0, 0);
+  w(0xC0, 0x00);
+  keyOn(0, 0, E5);
+  ticks(15);
   (void)Supexec(mixStart);
   check(mixSlot != 0, "a VBL slot for the mixer");
-  note(E5);
+  check(adlib_open_as(ADLIB_OUT_MIX, MIX_HZ) == MIX_HZ,
+        "the music moves into the mixer, at its rate");
+  ticks(25);
+  keyOff(0, 0, E5);
+  ticks(15);
   (void)Supexec(mixStop);
   adlib_close();
   say("SBTEST: the mixer read ");
@@ -250,9 +260,9 @@ int main(void) {
   say(" frames, ");
   sayDec(mixGot);
   say(" of them the OPL's\r\n");
-  /* all but the start's: the buffer is filled at once, the RP 60 ms
-   * ahead */
-  check(mixAsked > MIX_HZ / 2 && mixGot > mixAsked * 8 / 10,
+  /* all but the start's, while the hook moves the music and the RP
+   * renders the first of the mix */
+  check(mixAsked > MIX_HZ / 2 && mixGot > mixAsked * 7 / 10,
         "adlib_read keeps up with the mixer");
 
   /* What each output costs: for the DMA, the hook copying what the DMA

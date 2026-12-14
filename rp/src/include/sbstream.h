@@ -87,6 +87,11 @@ void sbstream_frame(sbstream *s, uint16_t heard, uint16_t now, uint16_t first,
                     const uint16_t *ev, unsigned n,
                     void (*overflow)(void *ctx, uint16_t word), void *ctx);
 
+/* Everything waiting, to play, oldest first, now: the music has moved
+ * to another output, which has its own latency. */
+void sbstream_flush(sbstream *s, void (*play)(void *ctx, uint16_t word),
+                    void *ctx);
+
 /* The next event due at or before frame pos, if there is one. */
 bool sbstream_due(sbstream *s, uint16_t pos, uint16_t *word);
 

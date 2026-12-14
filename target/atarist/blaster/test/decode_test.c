@@ -20,7 +20,7 @@
 #include <string.h>
 
 #include "../src/backend.h"
-#include "../src/blaster.h"
+#include "../src/blaster_emu.h"
 #include "../src/decode.h"
 #include "../src/dmaregs.h"
 

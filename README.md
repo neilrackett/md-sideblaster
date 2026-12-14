@@ -125,3 +125,5 @@ Think you can help? Got an idea of your own? We'd love to hear from you, so why 
 ## License
 
 The source code of the project is licensed under the GNU General Public License v3.0. The full license is accessible in the [LICENSE](LICENSE) file.
+
+The exceptions are the two headers a program uses to reach MD/SideBlaster's OPL3, [`blaster.h`](target/atarist/blaster/src/blaster.h) and [`adlib.h`](target/atarist/blaster/src/adlib.h), which are under the BSD 2-clause licence written out in each, so a program of any licence can include them.

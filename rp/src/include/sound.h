@@ -6,8 +6,7 @@
 /**
  * File: sound.h
  * Description: MD/SideBlaster's OPL2 and OPL3, rendered on core 1 into a
- * ring in the cartridge window, which the ST's resident copies into a
- * DMA buffer.
+ * ring in the cartridge window, which the ST's resident plays from.
  *
  * The ST paces it: every hook tick the resident copies what has been
  * rendered, sends the register writes a program has queued since the
@@ -31,7 +30,7 @@
 
 /* The header, in 16-bit words. */
 #define SOUND_HDR_MAGIC 0   /* SOUND_MAGIC, once core 1 is running */
-#define SOUND_HDR_VERSION 1 /* SOUND_VERSION */
+#define SOUND_HDR_LSH 1     /* ring offset >> this = level record * 32 */
 #define SOUND_HDR_WRITE 2   /* ring offset rendered up to, in bytes */
 #define SOUND_HDR_LOAD 3    /* core 1 busy over the last second, per mille */
 #define SOUND_HDR_PEAK 4    /* the highest SOUND_HDR_LOAD so far */
@@ -43,37 +42,38 @@
 #define SOUND_HDR_SLOWEST 10 /* the lowest SOUND_HDR_SPEED so far */
 #define SOUND_HDR_GAP 11    /* longest between two reads of ROM3, in ms */
 #define SOUND_MAGIC 0x5342  /* 'SB' */
-#define SOUND_VERSION 3
 
-/* How the sound reaches the ST, which the resident says in every frame.
- * A program picks it (adlibOpenAs); adlibOpen gives DMA where there is
- * DMA and notes where there is not. The chip always runs at SOUND_RATE:
+/* How the sound reaches the ST, which the resident says in every frame,
+ * with its rate, as the resident has settled it (userfw.s sb_openas): a
+ * program picks it (adlibOpenAs), and AUTO is DMA where there is DMA and
+ * notes where there is not. A change of output mid-session moves the
+ * music without resetting the chip. The chip always runs at SOUND_RATE:
  * setting it up for another rate is far too slow to do when a session
  * opens. An output at a lower rate takes a frame every SOUND_RATE / hz
  * samples, low-passed first (sound.c's lowpass), so what the rate cannot
  * carry does not fold back down as noise.
  *
- * DMA: stereo, 8-bit signed, at the DMA rate nearest the program's
- * (6,258, 12,517 or 25,033 Hz; 0 is 25,033): a ring frame is two bytes,
- * left then right, which the resident copies into the RAM buffer its DMA
- * loops over. An OPL2 (the OPL3's NEW bit clear) plays the same on both.
+ * DMA: stereo, 8-bit signed, at 6,258, 12,517 or 25,033 Hz: a ring
+ * frame is two bytes, left then right, which the resident copies into
+ * the RAM buffer its DMA loops over. An OPL2 (the OPL3's NEW bit clear)
+ * plays the same on both.
  *
  * YM: notes. SOUND_YM_HZ times a second the chip's state becomes a YM
  * register set (ymconv.h): a ring frame is the YM's registers 0-10 and
  * five bytes of padding, and the resident's hook writes the one for
  * _hz_200's now. Almost free on the ST.
  *
- * STREAM: samples through the YM, at the rate the program asked for,
- * which is Timer A's. A ring frame is three longs, $08 0 a 0, $09 0 b 0
+ * STREAM: samples through the YM, at one of Timer A's rates (2,410-19,820
+ * Hz). A ring frame is three longs, $08 0 a 0, $09 0 b 0
  * and $0A 0 c 0, and four spare bytes: a Timer A interrupt on the ST
  * writes each long to $FF8800, a register select and its value, three
  * YM volumes that sum to the sample (BLASTER's table, ymtab.h).
  *
- * MIX: mono, 8-bit signed, at the program's rate (SOUND_MIX_MIN up to
- * SOUND_RATE; 0 is SOUND_MIX_DEF), for a program to mix with its own
- * sound: a ring frame is one byte, which the program's mixer reads with
- * adlibRead. How far it has read is what paces the RP, and is taken as
- * what is being heard. A byte's ST offset k is the RP's byte k ^ 1.
+ * MIX: mono, 8-bit signed, at the program's rate (2,410-25,033 Hz), for
+ * a program to mix with its own sound: a ring frame is one byte, which
+ * the resident copies into a RAM buffer that the program's mixer reads
+ * (adlibRead), as the DMA reads its buffer. A byte's ST offset k is the
+ * RP's byte k ^ 1.
  *
  * Whatever the output, stream time is in samples at SOUND_RATE. */
 #define SOUND_OUT_DMA 1
@@ -86,20 +86,12 @@
 #define SOUND_YM_FRAME_BYTES 16u
 #define SOUND_YM_LEAD_FRAMES 8u /* 40 ms */
 #define SOUND_STREAM_FRAME_BYTES 16u
-#define SOUND_STREAM_MIN 2410u  /* Timer A at /4, data 255 */
-#define SOUND_STREAM_MAX 19820u /* data 31 */
-#define SOUND_MIX_MIN 2410u
-#define SOUND_MIX_DEF 12517u
-/* A mixer's reads reach the RP once a hook tick (20 ms), and it may read
- * a block of 20 ms or more at once, so the lead covers both, and then
- * some. */
-#define SOUND_MIX_LEAD_MS 60u
 
 /* What is playing, for visualisers: one record per block of the ring (a
  * power of 2 of bytes, 10-26 ms of sound; SOUND_BLOCK_FRAMES at 25,033
- * Hz DMA, and sound.c's configure has the rest), written when the block
- * is rendered. The ST picks the one for
- * the frame being heard, so a picture can follow the sound exactly
+ * Hz DMA, and sound.c's configure has the rest, which it says in
+ * SOUND_HDR_LSH), written when the block is rendered. The ST picks the
+ * one for the frame being heard, so a picture can follow the sound exactly
  * despite the latency. A record is SOUND_LEVEL_SIZE bytes, laid out as
  * struct blaster_levels after its seq (target/atarist/blaster/src/
  * blaster.h): level, beat, four bands, eighteen channels, padding. */
@@ -111,7 +103,7 @@
 /* What the ST's DMA buffer holds at 25,033 Hz (userfw.s SB_DMA_SIZE) and
  * how far core 1 renders ahead of the ST's read offset; both are halved
  * at 12,517 Hz and quartered at 6,258, so the time is the same at every
- * rate. A write is played
+ * rate, and a mix's buffer and lead are no longer. A write is played
  * SOUND_LATENCY frames after the program made it: the buffer, the lead
  * and 768 frames (31 ms) of slack, because a write reaches the RP up to
  * a hook tick after it was made, and a program ticking from the VBL
@@ -128,10 +120,8 @@
  * the ring offset being heard, the program's stream time now and at the
  * frame's first event (samples at the session's rate, low 16 bits), the
  * output (SOUND_OUT_*) and its rate in Hz, then the events (sbstream.h).
- * Core 1 reads these itself; chandler is told to ignore the range. */
+ * Core 1 reads these itself; chandler is told to ignore them. */
 #define APP_SB_STREAM 0x5852
-#define APP_SB_FIRST APP_SB_STREAM
-#define APP_SB_LAST 0x585F
 
 /* Start core 1. Once, on the way to the desktop, after the last settings
  * save: core 1 runs from flash, and settings.c writes it directly. */

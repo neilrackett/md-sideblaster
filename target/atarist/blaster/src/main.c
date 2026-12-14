@@ -24,7 +24,7 @@
 #include <mint/osbind.h>
 
 #include "backend.h"
-#include "blaster.h"
+#include "blaster_emu.h"
 #include "jar.h"
 
 #define COOKIE_CPU 0x5F435055UL /* '_CPU' */
@@ -64,7 +64,7 @@ static long apiAdlibStatus(void) { return 0; }
 static struct blaster_api api = {
     BLASTER_ID,       BLASTER_API_VERSION, BLASTER_BACKEND_SW,
     BLASTER_FLAG_DMA, apiAdlibWrite,       apiAdlibStatus,
-    &blaster_stats,   &blaster_log,  0, 0, 0, 0, 0, 0, 0, 0, /* no OPL: version 1 */
+    &blaster_stats,   &blaster_log,  0, 0, 0, 0, 0, /* no OPL */
 };
 
 /* Timer D data for each Rsconf baud rate code, at TOS's /4 prescale. */

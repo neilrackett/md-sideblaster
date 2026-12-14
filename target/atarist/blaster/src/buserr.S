@@ -10,7 +10,7 @@
 | I/N is deliberately not looked at, because the 68000 can set it on a
 | data fault when a trace is pending.
 
-#include "blaster.h"
+#include "blaster_emu.h"
 
         .text
         .even

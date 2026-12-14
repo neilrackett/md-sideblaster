@@ -123,13 +123,14 @@ HS_SPIN             equ 4000        ; cap on one frame's wait, ~15 ms at 8 MHz
     include "xpad.inc"
 
 ; MD/SideBlaster's OPL2 and OPL3. The RP renders it on core 1 into a
-; ring in the window; the hook copies it into a RAM buffer the STE's DMA
-; loops over, sends the register writes a program has queued, and tells
-; the RP how far it has read and what is being heard, which is what paces
-; the RP and times the writes. These must match rp/src/include/sound.h
-; and sbstream.h.
+; ring in the window; the hook copies it into a RAM buffer that the STE's
+; DMA loops over, or that a program's mixer reads (adlibRead), sends the
+; register writes a program has queued, and tells the RP how far it has
+; read and what is being heard, which is what paces the RP and times the
+; writes. These must match rp/src/include/sound.h and sbstream.h.
 SB_HEADER           equ $FA2400     ; SOUND_HEADER_OFFSET
 SB_HDR_MAGIC        equ 0           ; word: SB_MAGIC once core 1 is running
+SB_HDR_LSH          equ 2           ; word: ring offset >> this = record*32
 SB_HDR_WRITE        equ 4           ; word: ring offset rendered up to
 SB_MAGIC            equ $5342       ; 'SB'
 SB_LEVELS           equ $FA2500     ; SOUND_LEVELS_OFFSET: 16 records of 32
@@ -137,8 +138,8 @@ SB_RING             equ $FA2800     ; SOUND_RING_OFFSET
 SB_RING_SIZE        equ $4000       ; SOUND_RING_SIZE
 APP_SB_STREAM       equ $5852       ; the tick's frame: see sb_send
 SB_DMA_SIZE         equ 4096        ; SOUND_DMA_BYTES: 82 ms of stereo at
-                                    ; 25,033 Hz; half and a quarter of it
-                                    ; at 12,517 and 6,258 (SB_DMASK)
+                                    ; 25,033 Hz, and the most any output's
+                                    ; buffer is (sb_openas)
 SB_Q_SIZE           equ 4096        ; the write queue, in bytes (a power of 2)
 SB_FRAME_MAX        equ 900         ; events a frame, at most (RP: 1018)
 SB_DMA_HZ           equ 25033       ; the DMA's rate, and the RP's chip's
@@ -146,11 +147,11 @@ SB_YM_HZ            equ 200         ; notes: register sets a second (_hz_200)
 SB_YM_BYTES         equ 16          ; a YM ring frame: registers 0-10, padding
 SB_STREAM_BYTES     equ 16          ; a stream ring frame: $08 0 a 0 $09 0 b 0
                                     ; $0A 0 c 0, and four spare
-SB_STREAM_MIN       equ 2410        ; Timer A at /4: data 255
+SB_HZ_MIN           equ 2410        ; a stream's and a mix's: Timer A at /4,
+                                    ; data 255
 SB_STREAM_MAX       equ 19820       ; data 31
 SB_STREAM_DEF       equ 8000        ; a stream's rate when the program says 0
-SB_MIX_MIN          equ 2410        ; SOUND_MIX_MIN
-SB_MIX_DEF          equ 12517       ; SOUND_MIX_DEF: a mix's when it says 0
+SB_MIX_DEF          equ 12517       ; a mix's when it says 0
 TA_CLOCK            equ 614400      ; the MFP's 2.4576 MHz, /4
 SB_US_FRAMES        equ 1641        ; samples a microsecond, 16.16: 25033/1e6
 ; The outputs (sound.h SOUND_OUT_*, blaster.h BLASTER_OUT_*).
@@ -175,6 +176,7 @@ JAR_PAIRS           equ 16          ; the jar we make where TOS has none
 SBE_BANK0           equ 1
 SBE_BANK1           equ 2
 SBE_DELAY           equ 3           ; then a word: frames
+SB_PEND_MAX         equ $4000       ; frames of delay held back, at most
 SBE_RESET           equ 4
 SYSBASE             equ $4F2        ; _sysbase: the OS header
 OSH_P_RUN           equ $28         ; its pointer to the current basepage
@@ -224,16 +226,18 @@ XPAD_REQ_PTR_ADDR   equ (XPAD_BLOCK+XB_REQ)
 ; a3 holds the RAM block base across the trap calls: GEMDOS/XBIOS may clobber
 ; d0-d2/a0-a2, but preserve d3-d7/a3-a6, so a3 survives the traps below.
 userfw:
-    movem.l d0-d5/a0-a3, -(sp)
+    movem.l d0-d6/a0-a3, -(sp)
 
-    ; d5: a Mega STE's cache setting, with the cache off until .uf_exit
-    ; puts it back (MSTE_CACHE), or -1 on any other machine. After a warm
-    ; reset a Mega STE can still have it on.
+    ; d6: _MCH, or 0. d5: a Mega STE's cache setting, with the cache off
+    ; until .uf_exit puts it back (MSTE_CACHE), or -1 on any other
+    ; machine. After a warm reset a Mega STE can still have it on.
     moveq   #-1, d5
+    moveq   #0, d6
     move.l  #MCH_COOKIE, d2
     bsr     find_cookie
     beq.s   .uf_mch_done
-    cmp.l   #MCH_MEGASTE, (a0)
+    move.l  (a0), d6
+    cmp.l   #MCH_MEGASTE, d6
     bne.s   .uf_mch_done
     moveq   #0, d5
     move.b  MSTE_CACHE.w, d5
@@ -275,10 +279,8 @@ userfw:
     bmi.s   .uf_notmste
     st      (res_mste-resident_start)(a3)   ; the hook turns the cache off
 .uf_notmste:
-    move.l  #MCH_COOKIE, d2
-    bsr     find_cookie
-    beq.s   .uf_notfalcon
-    cmp.w   #MCH_FALCON, (a0)
+    swap    d6
+    cmp.w   #MCH_FALCON, d6
     bne.s   .uf_notfalcon
     st      (res_falcon-resident_start)(a3) ; sb_openas: no 6,258 Hz
 .uf_notfalcon:
@@ -370,7 +372,7 @@ userfw:
     bmi.s   .uf_cache_kept
     move.b  d5, MSTE_CACHE.w        ; a Mega STE's cache as it was
 .uf_cache_kept:
-    movem.l (sp)+, d0-d5/a0-a3
+    movem.l (sp)+, d0-d6/a0-a3
     rts
 
 ; -----------------------------------------------------------------------
@@ -540,52 +542,45 @@ find_cookie:
 
 ; -----------------------------------------------------------------------
 ; Is there to be an OPL this session? Whenever the RP's core 1 is running
-; (the window header's magic): through the DMA where there is DMA sound
-; (_SND bit 1, which TOS sets on an STE, Mega STE, TT or Falcon), and
-; through the YM on any ST. Out: d4 = what the write queue, and the DMA
-; buffer if there is DMA, need, or 0. Clobbers d0/d2/a0.
+; (the window header's magic). Out: d4 = what the output buffer and the
+; write queue need, or 0. Clobbers nothing else.
 ; -----------------------------------------------------------------------
 sb_wanted:
     moveq   #0, d4
     cmp.w   #SB_MAGIC, SB_HEADER+SB_HDR_MAGIC
     bne.s   .sw_done
-    move.l  #SB_Q_SIZE, d4
-    move.l  #SND_COOKIE, d2
-    bsr.s   find_cookie
-    beq.s   .sw_done
-    btst    #SND_DMA8, 3(a0)        ; the value's low byte
-    beq.s   .sw_done
-    add.l   #SB_DMA_SIZE, d4
+    move.l  #(SB_DMA_SIZE+SB_Q_SIZE), d4
 .sw_done:
     rts
 
 ; -----------------------------------------------------------------------
-; Set the OPL up in the RAM block a3: after it, the DMA buffer if there is
-; DMA (d4 says, from sb_wanted), then the write queue; sb_isr's store
-; pointed at its sb_ptr in the block; the API's entry points as addresses
-; in the block; and the SBLA cookie pointing at the API. Clobbers d0-d3/
-; a0-a1.
+; Set the OPL up in the RAM block a3: after it, the output buffer, then
+; the write queue; whether there is DMA sound (_SND bit 1, which TOS sets
+; on an STE, Mega STE, TT or Falcon); sb_isr's store pointed at its sb_ptr
+; in the block; the API's entry points as addresses in the block; and the
+; SBLA cookie pointing at the API. Clobbers d0-d3/a0-a1.
 ; -----------------------------------------------------------------------
 sb_install:
-    lea     (res_sb-resident_start)(a3), a0
     lea     (sb_ptr-resident_start)(a3), a1
     move.l  a1, (sb_isr_store-resident_start)(a3)
+    move.l  #SND_COOKIE, d2
+    bsr     find_cookie
+    beq.s   .si_nodma
+    btst    #SND_DMA8, 3(a0)        ; the value's low byte
+    beq.s   .si_nodma
+    st      (res_sb+SB_DMA-resident_start)(a3)
+.si_nodma:
+    lea     (res_sb-resident_start)(a3), a0
     move.l  a3, d0
     add.l   #(resident_end-resident_start), d0
-    clr.l   SB_BUF(a0)
-    cmp.l   #SB_Q_SIZE, d4
-    beq.s   .si_nodma
     move.l  d0, SB_BUF(a0)
     add.l   #SB_DMA_SIZE, d0
-.si_nodma:
     move.l  d0, SB_QBUF(a0)
     lea     (res_api-resident_start)(a3), a1
     lea     (sb_write-resident_start)(a3), a0
     move.l  a0, API_WRITE(a1)
     lea     (sb_status-resident_start)(a3), a0
     move.l  a0, API_STATUS(a1)
-    lea     (sb_open-resident_start)(a3), a0
-    move.l  a0, API_OPEN(a1)
     lea     (sb_openas-resident_start)(a3), a0
     move.l  a0, API_OPENAS(a1)
     lea     (sb_read-resident_start)(a3), a0
@@ -594,10 +589,6 @@ sb_install:
     move.l  a0, API_CLOSE(a1)
     lea     (sb_delay-resident_start)(a3), a0
     move.l  a0, API_DELAY(a1)
-    lea     (sb_out-resident_start)(a3), a0
-    move.l  a0, API_OUT(a1)
-    lea     (sb_in-resident_start)(a3), a0
-    move.l  a0, API_IN(a1)
     lea     (res_levels-resident_start)(a3), a0
     move.l  a0, API_LEVELS(a1)
     move.l  a1, d1
@@ -637,9 +628,7 @@ resident_etv_start:
     ; in-service bit does not hold Timer A back. TOS writes the YM at IPL
     ; 7, so the stream's interrupt cannot land inside one of its writes.
     lea     res_sb(pc), a0
-    tst.b   SB_RUN(a0)
-    beq.s   .etv_go
-    cmp.w   #SBO_STREAM, SB_OUT(a0)
+    cmp.b   #SBO_STREAM, SB_RUN(a0)
     bne.s   .etv_go
     move.w  #$2500, sr
 .etv_go:
@@ -851,58 +840,56 @@ do_rumble:
     rts
 
     even
-; do_sb — the OPL's half of the tick. While a program has the device
-; open, start the DMA looping over the RAM buffer, then on every tick
-; refill what it has played since the last one from the RP's ring, as
-; much as the RP has rendered, copy the visualiser record for what is
-; being heard, and send the RP the writes queued since the last tick
+; do_sb — the OPL's half of the tick. When the program has opened,
+; moved or closed the device (SB_REQ, which the API sets, against SB_RUN,
+; what the hook plays), stop what was playing and start what it asked
+; for. Then, every tick: refill the RAM buffer from the RP's ring, as
+; much as has been played from it (by the DMA, or read by the program's
+; mixer) and as the RP has rendered; copy the visualiser record for what
+; is being heard; and send the RP the writes queued since the last tick
 ; with where we have read to and what is being heard. The RP renders
-; ahead of that, so this is what paces it. Only the hook touches the DMA
-; or sends to the RP: the API (below) only touches RAM, so it can be
-; called from user mode, and frames never interleave.
+; ahead of that, so this is what paces it. Only the hook touches the
+; hardware or sends to the RP: the API (below) only touches RAM, so it
+; can be called from user mode, and frames never interleave.
 ; Free to clobber registers: do_inject's callers saved them all.
 do_sb:
     lea     res_sb(pc), a2
     tst.l   SB_QBUF(a2)
     beq     .ds_done                ; no OPL this session
-    move.b  SB_WANT(a2), d0
-    cmp.b   SB_RUN(a2), d0
+    move.l  SB_REQ(a2), d0          ; one read: the API writes it whole
+    cmp.l   SB_RUN(a2), d0
     beq     .ds_steady
-    move.b  d0, SB_RUN(a2)
+    move.l  d0, -(sp)
+    bsr     sb_stop
+    move.l  (sp)+, d0
+    move.l  d0, SB_RUN(a2)
     sf      SB_OWNED(a2)            ; the next tick learns whose it is
-    tst.b   d0
-    bne.s   .ds_start
-    ; Closed: stop, and the RP stops too once our frames stop. A mix
-    ; was the program's to play.
-    cmp.w   #SBO_MIX, SB_OUT(a2)
-    beq     .ds_done
-    cmp.w   #SBO_DMA, SB_OUT(a2)
-    bne.s   .ds_ymoff
-    clr.b   DMA_CTRL.w
-    rts
-.ds_ymoff:
-    cmp.w   #SBO_STREAM, SB_OUT(a2)
-    bne.s   .ds_quiet
-    bsr     sb_timera_off
-.ds_quiet:
-    bra     sb_ym_quiet
-
-.ds_start:
+    tst.l   d0
+    beq     .ds_done                ; closed: the RP stops once frames do
     move.w  SB_HEADER+SB_HDR_WRITE, d0
     and.w   #(SB_RING_SIZE-16), d0  ; a whole frame of any output
     move.w  d0, SB_R(a2)            ; read from where the RP has got to
     move.w  d0, d1                  ; and heard: there, but for the DMA
-    cmp.w   #SBO_YM, SB_OUT(a2)
+    move.b  SB_RUN(a2), d2
+    cmp.b   #SBO_YM, d2
     beq     .ds_ymstart
-    cmp.w   #SBO_STREAM, SB_OUT(a2)
+    cmp.b   #SBO_STREAM, d2
     beq     .ds_streamstart
-    cmp.w   #SBO_MIX, SB_OUT(a2)
-    beq     sb_send                 ; heard: what the program has read
+    moveq   #1, d3                  ; the DMA or a mix: a buffer of
+    move.b  SB_RUN+1(a2), d4        ; 1 << aux bytes
+    lsl.w   d4, d3
+    subq.w  #1, d3
+    move.w  d3, SB_DMASK(a2)
+    clr.w   SB_W(a2)
+    clr.w   SB_RD(a2)
+    cmp.b   #SBO_MIX, d2
+    beq     sb_send                 ; nothing in it yet: heard is read
     move.l  SB_BUF(a2), a0          ; silence to start with
-    move.w  #(SB_DMA_SIZE/4-1), d1
+    move.w  d3, d4
+    lsr.w   #2, d4
 .ds_clear:
     clr.l   (a0)+
-    dbf     d1, .ds_clear
+    dbf     d4, .ds_clear
     clr.b   DMA_CTRL.w
     move.l  SB_BUF(a2), d0
     move.b  d0, DMA_START_L.w
@@ -911,35 +898,34 @@ do_sb:
     lsr.l   #8, d0
     move.b  d0, DMA_START_H.w
     move.l  SB_BUF(a2), d0
-    moveq   #1, d1
-    add.w   SB_DMASK(a2), d1        ; the buffer, for the session's rate
-    add.l   d1, d0
+    addq.w  #1, d3                  ; the buffer's size
+    add.l   d3, d0
     move.b  d0, DMA_END_L.w
     lsr.l   #8, d0
     move.b  d0, DMA_END_M.w
     lsr.l   #8, d0
     move.b  d0, DMA_END_H.w
-    move.b  SB_DMODE(a2), DMA_MODE.w
+    move.b  SB_RUN+1(a2), d0
+    sub.b   #10, d0                 ; stereo; 4096 bytes is 25,033 Hz
+    move.b  d0, DMA_MODE.w
     move.b  #3, DMA_CTRL.w          ; play, looping
-    clr.w   SB_W(a2)
-    move.w  SB_R(a2), d0
-    sub.w   d1, d0                  ; heard: a buffer of silence before it
-    and.w   #(SB_RING_SIZE-1), d0
-    move.w  d0, d1
+    sub.w   d3, d1                  ; heard: a buffer of silence before it
+    and.w   #(SB_RING_SIZE-1), d1
     bra     sb_send
 
 .ds_steady:
-    tst.b   d0
+    tst.l   d0
     beq     .ds_done                ; closed
     bsr     sb_owner
-    cmp.w   #SBO_YM, SB_OUT(a2)
+    move.b  SB_RUN(a2), d0
+    cmp.b   #SBO_YM, d0
     beq     .ds_ym
-    cmp.w   #SBO_STREAM, SB_OUT(a2)
+    cmp.b   #SBO_STREAM, d0
     beq     .ds_stream
-    move.w  SB_R(a2), d1            ; a mix: heard is what has been read
-    cmp.w   #SBO_MIX, SB_OUT(a2)
-    beq     .ds_levels
     move.w  SB_DMASK(a2), d7        ; the buffer's size, less 1
+    move.w  SB_RD(a2), d2           ; a mix: where the program has read to
+    cmp.b   #SBO_MIX, d0
+    beq.s   .ds_room
     ; Where the DMA is, read as STDL does: middle and high again, so a
     ; carry between the reads cannot give a position 256 bytes out.
 .ds_cnt:
@@ -954,7 +940,9 @@ do_sb:
     move.b  d3, d2                  ; low word of the play address
     sub.w   SB_BUF+2(a2), d2
     and.w   d7, d2                  ; the play offset in the buffer
-    ; Room: what it has played since we last wrote, less a long's grace.
+.ds_room:
+    move.w  d2, -(sp)               ; kept for .ds_heard: the copy needs d2
+    ; Room: what has been played since we last wrote, less a long's grace.
     move.w  d2, d4
     sub.w   SB_W(a2), d4
     subq.w  #4, d4
@@ -988,11 +976,22 @@ do_sb:
     add.w   SB_W(a2), a1
     lea     SB_RING, a0
     add.w   SB_R(a2), a0
+    move.w  d5, d6                  ; 32 bytes at a time, with movem,
+    lsr.w   #5, d6                  ; then the longs left over
+    bra.s   .ds_m32
+.ds_copy32:
+    movem.l (a0)+, d0-d3/a3-a6
+    movem.l d0-d3/a3-a6, (a1)
+    lea     32(a1), a1
+.ds_m32:
+    dbf     d6, .ds_copy32
     move.w  d5, d6
+    and.w   #31, d6
     lsr.w   #2, d6
-    subq.w  #1, d6
+    bra.s   .ds_m4
 .ds_copy:
     move.l  (a0)+, (a1)+
+.ds_m4:
     dbf     d6, .ds_copy
     move.w  SB_W(a2), d0
     add.w   d5, d0
@@ -1006,6 +1005,7 @@ do_sb:
 .ds_heard:
     ; What is being heard: where we have read to, less what is in the
     ; buffer and not yet played.
+    move.w  (sp)+, d2
     move.w  SB_W(a2), d0
     sub.w   d2, d0
     and.w   d7, d0
@@ -1015,9 +1015,9 @@ do_sb:
 .ds_levels:
     ; Its block's visualiser record, into RAM, for adlibLevels' readers:
     ; the record, then seq, so a reader that sees seq move reads again.
-    ; In: d1 = the ring offset being heard.
+    ; The RP says how big a block is. In: d1 = the ring offset being heard.
     move.w  d1, d0
-    move.b  SB_LSH(a2), d3
+    move.w  SB_HEADER+SB_HDR_LSH, d3
     lsr.w   d3, d0                  ; its block, times 32: the record
     and.w   #$1E0, d0               ; 16 records of 32
     lea     SB_LEVELS, a0
@@ -1085,6 +1085,36 @@ do_sb:
     bra     .ds_levels
 
     even
+; sb_stop — stop what the hook was playing (SB_RUN): the DMA, if it is
+; still playing our buffer (a program can have taken it since, as STDL's
+; voices do when the music moves into them); a stream's Timer A; and the
+; YM's volumes. A mix was the program's to play. In: a2 = res_sb.
+; Clobbers d0-d1/a0.
+sb_stop:
+    move.b  SB_RUN(a2), d1
+    beq.s   .sp_done
+    cmp.b   #SBO_MIX, d1
+    beq.s   .sp_done
+    cmp.b   #SBO_DMA, d1
+    bne.s   .sp_ym
+    moveq   #0, d0
+    move.b  DMA_START_H.w, d0
+    swap    d0
+    move.b  DMA_START_M.w, d0
+    lsl.w   #8, d0
+    move.b  DMA_START_L.w, d0
+    cmp.l   SB_BUF(a2), d0
+    bne.s   .sp_done
+    clr.b   DMA_CTRL.w
+.sp_done:
+    rts
+.sp_ym:
+    cmp.b   #SBO_STREAM, d1
+    bne     sb_ym_quiet
+    bsr     sb_timera_off
+    bra     sb_ym_quiet
+
+    even
 ; sb_ym_dac — the YM as a three-channel DAC for a stream: tones and noise
 ; off on A-C (the port bits kept), periods and volumes 0. sb_ym_quiet —
 ; the volumes 0, which is how a session leaves it. Both at IPL 7, as TOS
@@ -1141,7 +1171,7 @@ sb_timera_on:
     move.b  d0, SB_OLDIM(a2)
     clr.b   MFP_TACR.w              ; Timer A stopped
     move.l  a0, VEC_TIMERA.w
-    move.b  SB_TADR(a2), MFP_TADR.w
+    move.b  SB_RUN+1(a2), MFP_TADR.w
     move.b  #1, MFP_TACR.w          ; and started, delay mode at /4
     bset    #5, MFP_IERA.w
     bset    #5, MFP_IMRA.w
@@ -1224,7 +1254,7 @@ res_oldvalid:
 ; header, command, size, the zero token, where we have read to (SB_R),
 ; what is being heard (d1), the program's stream time now and at the
 ; first event (the RP's samples, low words: sound.h), the output and its
-; rate (SB_OUT, SB_HZ), then the events queued since the last
+; rate (SB_RUN), then the events queued since the last
 ; frame, as many as SB_FRAME_MAX allows without parting a delay from its
 ; count. The stream time of each event is followed as it goes, so the
 ; next frame can say where it starts. In: a2 = res_sb, d1 = heard.
@@ -1279,10 +1309,11 @@ sb_send:
     move.w  SB_TC(a2), d0           ; the first event's
     add.w   d0, d2
     tst.b   (a0,d0.w)
-    move.w  SB_OUT(a2), d0          ; the output,
+    moveq   #0, d0
+    move.b  SB_RUN(a2), d0          ; the output,
     add.w   d0, d2
     tst.b   (a0,d0.w)
-    move.w  SB_HZ(a2), d0           ; and its rate
+    move.w  SB_RUN+2(a2), d0        ; and its rate
     add.w   d0, d2
     tst.b   (a0,d0.w)
     move.l  SB_QBUF(a2), a1
@@ -1337,7 +1368,7 @@ sb_owner:
 .so_check:
     cmp.l   SB_PARENT(a2), d0
     bne.s   .so_done
-    sf      SB_WANT(a2)             ; gone: the next tick stops it
+    clr.l   SB_REQ(a2)              ; gone: the next tick stops it
 .so_done:
     rts
 
@@ -1345,179 +1376,135 @@ sb_owner:
 ; The OPL's API, which the SBLA cookie's struct points at (fixed up to
 ; addresses in the RAM block by sb_install). C's calling convention:
 ; arguments on the stack, as longs, result in d0, d0-d1/a0-a1 free.
-; They only touch RAM, so a program can call them from user mode; the
-; hook does the rest.
+; They only touch RAM, so a program can call them from user mode or an
+; interrupt; the hook does the rest.
 
-; adlibOpen: adlibOpenAs(BLASTER_OUT_AUTO, 0), and 0 for a session.
-sb_open:
-    clr.l   -(sp)
-    clr.l   -(sp)
-    bsr.s   sb_openas
-    addq.l  #8, sp
-    tst.l   d0
-    bmi.s   .op_done
-    moveq   #0, d0
-.op_done:
-    rts
-
-; adlibOpenAs(out, hz): a session through the output asked for. AUTO is
-; the DMA where there is DMA, and otherwise the notes; DMA where there is
-; none is refused (-2), as is a second session (-1). The DMA's rate is
-; its nearest to hz (0: 25,033); a stream's is Timer A's nearest (0: 8
-; kHz), 2,410-19,820 Hz; a mix's is hz (0: 12,517), 2,410-25,033 Hz.
-; Returns the rate: the DMA's (12,517 on a Falcon where 6,258 is asked
-; for), the stream's, the mix's, or the notes' 200 a second. A session starts with the chip reset and the first
-; write's bank stated, whatever was left in the queue before. The level
-; records (SB_LSH) and the DMA's rates are reckoned as sound.c's
-; configure does.
+; adlibOpenAs(out, hz): play through the output asked for. AUTO is the
+; DMA where there is DMA, and otherwise the notes; DMA where there is
+; none is refused (-2). The DMA's rate is its nearest to hz (0: 25,033;
+; a Falcon has no 6,258, so 12,517), a stream's is Timer A's nearest (0:
+; 8 kHz), 2,410-19,820 Hz, a mix's is hz (0: 12,517), 2,410-25,033 Hz.
+; Returns the rate, or 200 for the notes' sets a second. Called while
+; open, it moves the music to the new output, and it carries on; called
+; while closed, it starts a session, with the chip reset and the first
+; write's bank stated. What the hook is to play goes into SB_REQ in one
+; store: the output, a byte for it (the buffer's size as a power of 2
+; for the DMA and a mix, Timer A's data for a stream), and the rate.
 sb_openas:
+    movem.l d2-d3, -(sp)
     lea     res_sb(pc), a0
-    tst.b   SB_WANT(a0)
-    bne     .oa_busy
-    move.l  4(sp), d0
-    move.l  8(sp), d1
-    tst.w   d0
+    move.l  16(sp), d1              ; hz
+    move.l  12(sp), d3              ; out
     bne.s   .oa_out
-    moveq   #SBO_DMA, d0            ; AUTO
-    tst.l   SB_BUF(a0)
+    moveq   #SBO_DMA, d3            ; AUTO
+    tst.b   SB_DMA(a0)
     bne.s   .oa_out
-    moveq   #SBO_YM, d0
+    moveq   #SBO_YM, d3
 .oa_out:
-    cmp.w   #SBO_DMA, d0
+    cmp.l   #SBO_DMA, d3
     bne.s   .oa_ym
-    tst.l   SB_BUF(a0)
+    tst.b   SB_DMA(a0)
     beq     .oa_none
-    ; The nearest of the DMA's rates (0: the fastest): its mode, a buffer
-    ; of 82 ms, and a record a 512 of the chip's samples. A Falcon has
-    ; no 6,258 Hz, so 12,517 there, as STDL does.
+    moveq   #12, d2                 ; 4096 bytes: 82 ms at 25,033 Hz
+    move.w  #SB_DMA_HZ, d0
     tst.l   d1
-    beq.s   .oa_d25
-    cmp.l   #9388, d1
-    bcs.s   .oa_d6
+    beq     .oa_go
     cmp.l   #18775, d1
-    bcs.s   .oa_d12
-.oa_d25:
-    move.w  #SB_DMA_HZ, d1
-    move.w  #(SB_DMA_SIZE-1), SB_DMASK(a0)
-    move.b  #2, SB_DMODE(a0)        ; stereo, 25,033 Hz
-    move.b  #5, SB_LSH(a0)          ; a record a 1K of ring
-    bra     .oa_go
-.oa_d12:
-    move.w  #12517, d1
-    move.w  #(SB_DMA_SIZE/2-1), SB_DMASK(a0)
-    move.b  #1, SB_DMODE(a0)
-    move.b  #4, SB_LSH(a0)
-    bra     .oa_go
-.oa_d6:
-    lea     res_falcon(pc), a1
-    tst.b   (a1)
-    bne.s   .oa_d12
-    move.w  #6258, d1
-    move.w  #(SB_DMA_SIZE/4-1), SB_DMASK(a0)
-    clr.b   SB_DMODE(a0)
-    move.b  #3, SB_LSH(a0)
+    bcc     .oa_go
+    moveq   #11, d2                 ; 2048 at 12,517
+    move.w  #12517, d0
+    cmp.l   #9388, d1
+    bcc     .oa_go
+    move.b  res_falcon(pc), d1
+    bne     .oa_go
+    moveq   #10, d2                 ; 1024 at 6,258
+    move.w  #6258, d0
     bra     .oa_go
 .oa_ym:
-    cmp.w   #SBO_YM, d0
+    cmp.l   #SBO_YM, d3
     bne.s   .oa_stream
-    move.w  #SB_YM_HZ, d1
-    move.b  #1, SB_LSH(a0)          ; a record a 64 bytes (4 sets)
+    moveq   #0, d2
+    move.w  #SB_YM_HZ, d0
     bra     .oa_go
 .oa_stream:
-    cmp.w   #SBO_STREAM, d0
-    bne     .oa_mix
-    tst.l   d1
-    bne.s   .oa_hz
-    move.w  #SB_STREAM_DEF, d1
-.oa_hz:
-    cmp.l   #SB_STREAM_MIN, d1
-    bge.s   .oa_hz1
-    move.l  #SB_STREAM_MIN, d1
-.oa_hz1:
-    cmp.l   #SB_STREAM_MAX, d1
-    ble.s   .oa_hz2
-    move.l  #SB_STREAM_MAX, d1
-.oa_hz2:
-    move.l  d2, -(sp)               ; Timer A's data: the nearest at /4,
-    move.l  d1, d2
+    cmp.l   #SBO_STREAM, d3
+    bne.s   .oa_mix
+    move.l  #SB_STREAM_DEF, d0
+    move.l  #SB_STREAM_MAX, d2
+    bsr.s   sb_clamp
+    move.l  d1, d2                  ; Timer A's data: the nearest at /4,
     lsr.l   #1, d2
     add.l   #TA_CLOCK, d2
     divu.w  d1, d2
-    move.b  d2, SB_TADR(a0)
-    and.l   #$FF, d2                ; and the rate that gives
-    move.l  #TA_CLOCK, d1
-    divu.w  d2, d1
-    and.l   #$FFFF, d1
-    move.l  (sp)+, d2
-    moveq   #5, d0                  ; a record a 64, 128 or 256 samples,
-    cmp.w   #6400, d1               ; so 10-26 ms, inside the RP's lead
-    bcs.s   .oa_lsh
-    addq.b  #1, d0
-    cmp.w   #12800, d1
-    bcs.s   .oa_lsh
-    addq.b  #1, d0
-.oa_lsh:
-    move.b  d0, SB_LSH(a0)
-    moveq   #SBO_STREAM, d0
-    bra.s   .oa_go
+    and.l   #$FF, d2
+    move.l  #TA_CLOCK, d0           ; and the rate that gives
+    divu.w  d2, d0
+    bra     .oa_go
 .oa_mix:
-    cmp.w   #SBO_MIX, d0
-    bne     .oa_none
-    tst.l   d1
-    bne.s   .oa_mhz
-    move.l  #SB_MIX_DEF, d1
-.oa_mhz:
-    cmp.l   #SB_MIX_MIN, d1
-    bge.s   .oa_mhz1
-    move.l  #SB_MIX_MIN, d1
-.oa_mhz1:
-    cmp.l   #SB_DMA_HZ, d1
-    ble.s   .oa_mhz2
-    move.l  #SB_DMA_HZ, d1
-.oa_mhz2:
-    ; A record a power of 2 of frames, the largest no more than hz/50:
-    ; 10-20 ms. Its bytes are 32 << SB_LSH, so SB_LSH is hz/50's top
-    ; bit less 5.
-    move.l  d1, -(sp)
-    divu.w  #50, d1                 ; 48-500
-    moveq   #-6, d0
+    cmp.l   #SBO_MIX, d3
+    bne.s   .oa_none
+    move.l  #SB_MIX_DEF, d0
+    move.l  #SB_DMA_HZ, d2
+    bsr.s   sb_clamp
+    move.l  d1, d0
+    divu.w  #12, d1                 ; a buffer of up to 82 ms: the largest
+    moveq   #-1, d2                 ; power of 2 no more than hz / 12
 .oa_mbit:
-    addq.b  #1, d0
+    addq.b  #1, d2
     lsr.w   #1, d1
     bne.s   .oa_mbit
-    move.b  d0, SB_LSH(a0)
-    move.l  (sp)+, d1
-    moveq   #SBO_MIX, d0
 .oa_go:
-    move.w  d0, SB_OUT(a0)
-    move.w  d1, SB_HZ(a0)
+    ; d3 = the output, d2 = its byte, d0 = the rate
+    tst.l   SB_REQ(a0)
+    bne.s   .oa_move                ; open: the music moves
+    bsr     sb_flush                ; the time since the last session's end
     st      SB_BANK(a0)             ; no bank yet: the next write says
+    move.w  d0, -(sp)
     move.w  #SBE_RESET, d0
     bsr     sb_push
-    st      SB_WANT(a0)
-    moveq   #0, d0
-    move.w  SB_HZ(a0), d0
-    rts
-.oa_busy:
-    moveq   #-1, d0
-    rts
+    move.w  (sp)+, d0
+.oa_move:
+    lsl.w   #8, d3
+    move.b  d2, d3
+    swap    d3
+    move.w  d0, d3
+    move.l  d3, SB_REQ(a0)          ; the hook's from here on
+    and.l   #$FFFF, d0
+    bra.s   .oa_done
 .oa_none:
     moveq   #-2, d0
+.oa_done:
+    movem.l (sp)+, d2-d3
+    rts
+
+; sb_clamp: d1 = hz, 0 being d0, limited to SB_HZ_MIN-d2.
+sb_clamp:
+    tst.l   d1
+    bne.s   .cl_lo
+    move.l  d0, d1
+.cl_lo:
+    cmp.l   #SB_HZ_MIN, d1
+    bge.s   .cl_hi
+    move.l  #SB_HZ_MIN, d1
+.cl_hi:
+    cmp.l   d2, d1
+    ble.s   .cl_done
+    move.l  d2, d1
+.cl_done:
     rts
 
 sb_close:
     lea     res_sb(pc), a0
-    sf      SB_WANT(a0)
+    clr.l   SB_REQ(a0)
     rts
 
 ; adlibRead(dst, frames): a mix's next frames, mono signed bytes at its
-; rate, into dst. As many as the RP has rendered; silence for the rest,
-; and the music waits for them rather than skipping. Silence too before
-; the hook has started the session, and for any other output. Returns
-; how many came from the OPL. The ring is read in place, so on a Mega
-; STE the cache goes off around it, which needs supervisor mode: the
-; interrupt a mixer runs in has it. How far it has read is one word,
-; which the hook reports to the RP: that is what paces it.
+; rate, into dst, from the RAM buffer the hook keeps full. As many as
+; there are; silence for the rest, and the music waits for them rather
+; than skipping. Silence too before the hook has started the mix, and
+; for any other output. Returns how many came from the OPL. How far it
+; has read is one word, which the hook refills behind: that is what
+; paces the RP.
 sb_read:
     movem.l d2-d6/a2, -(sp)
     move.l  28(sp), a1              ; dst
@@ -1526,21 +1513,13 @@ sb_read:
     moveq   #0, d0
     tst.l   d1
     ble     .rd_done
-    tst.b   SB_RUN(a2)
-    beq     .rd_zero
-    cmp.w   #SBO_MIX, SB_OUT(a2)
+    cmp.b   #SBO_MIX, SB_RUN(a2)
     bne     .rd_zero
-    moveq   #-1, d5                 ; a Mega STE's cache, to put back
-    move.b  res_mste(pc), d2
-    beq.s   .rd_avail
-    moveq   #0, d5
-    move.b  MSTE_CACHE.w, d5
-    bclr    #0, MSTE_CACHE.w
-.rd_avail:
-    move.w  SB_HEADER+SB_HDR_WRITE, d0
-    move.w  SB_R(a2), d3
+    move.w  SB_DMASK(a2), d5
+    move.w  SB_W(a2), d0
+    move.w  SB_RD(a2), d3
     sub.w   d3, d0
-    and.l   #(SB_RING_SIZE-1), d0   ; rendered and not read
+    and.w   d5, d0                  ; in the buffer and not read
     cmp.l   d1, d0
     bls.s   .rd_n
     move.l  d1, d0                  ; d0 = frames to copy
@@ -1549,19 +1528,20 @@ sb_read:
 .rd_piece:
     tst.w   d2
     beq.s   .rd_moved
-    move.w  #SB_RING_SIZE, d4       ; in pieces that do not wrap the ring
+    move.w  d5, d4                  ; in pieces that do not wrap it
+    addq.w  #1, d4
     sub.w   d3, d4
     cmp.w   d2, d4
     bls.s   .rd_k
     move.w  d2, d4
 .rd_k:
     sub.w   d4, d2
-    lea     SB_RING, a0
+    move.l  SB_BUF(a2), a0
     add.w   d3, a0
     move.w  a1, d6
     or.w    d3, d6                  ; bit 0 clear: both even, so longs
     add.w   d4, d3
-    and.w   #(SB_RING_SIZE-1), d3
+    and.w   d5, d3
     btst    #0, d6
     bne.s   .rd_bytes
     move.w  d4, d6
@@ -1580,10 +1560,7 @@ sb_read:
     dbf     d4, .rd_byte
     bra.s   .rd_piece
 .rd_moved:
-    move.w  d3, SB_R(a2)            ; one store: the hook reads it whole
-    tst.w   d5
-    bmi.s   .rd_zero
-    move.b  d5, MSTE_CACHE.w
+    move.w  d3, SB_RD(a2)           ; one store: the hook reads it whole
 .rd_zero:
     move.l  d1, d2                  ; silence for the rest
     sub.l   d0, d2
@@ -1597,14 +1574,12 @@ sb_read:
     rts
 
 ; adlibWrite(reg, val): reg is $000-$1FF, $100 and up being the OPL3's
-; second bank.
+; second bank. The timer registers stay here and drive the status; the
+; rest go into the queue, while the device is open, behind a bank marker
+; when the bank changes.
 sb_write:
     move.l  4(sp), d0
     move.l  8(sp), d1
-; sb_reg: d0 = register, d1 = value. The timer registers stay here and
-; drive the status; the rest go into the queue, while the device is
-; open, behind a bank marker when the bank changes.
-sb_reg:
     lea     res_sb(pc), a0
     and.w   #$1FF, d0
     cmp.w   #4, d0
@@ -1645,11 +1620,12 @@ sb_reg:
 .sr_queue:
     tst.b   d0
     beq.s   .sr_done                ; $100: nothing there either
-    tst.b   SB_WANT(a0)
+    tst.l   SB_REQ(a0)
     beq.s   .sr_done                ; not open: nowhere to play it
     movem.l d2-d3, -(sp)
     move.w  d0, d2
     move.b  d1, d3
+    bsr     sb_flush                ; the time before it
     lsr.w   #8, d0                  ; its bank, 0 or 1
     cmp.b   SB_BANK(a0), d0
     beq.s   .sr_same
@@ -1666,11 +1642,17 @@ sb_reg:
     rts
 
 ; adlibDelay(us): time passes in the program's music. Kept in frames
-; (16.16, so nothing is lost to rounding) and queued as a delay.
+; (16.16, so nothing is lost to rounding). The program's time (SB_T)
+; moves at once; the delay is queued only before the next write
+; (sb_flush), as one however many calls made it, so a driver that says
+; every tick of its timer, most of them with nothing written, costs the
+; queue and the hook nothing for them. What is held back when a session
+; ends goes before the next one's reset, so the queue's time (the hook's
+; SB_TC) never falls behind the program's.
 sb_delay:
     move.l  4(sp), d0
     lea     res_sb(pc), a0
-    tst.b   SB_WANT(a0)
+    tst.l   SB_REQ(a0)
     beq.s   .dl_done
     movem.l d2-d3, -(sp)
 .dl_chunk:
@@ -1685,21 +1667,31 @@ sb_delay:
     move.w  SB_FRAC(a0), d3
     add.l   d3, d2
     move.w  d2, SB_FRAC(a0)         ; what is less than a frame, for later
+    clr.w   d2
     swap    d2                      ; whole samples: at most 1642
-    tst.w   d2
-    beq.s   .dl_more
-    move.l  d0, -(sp)
-    move.w  #SBE_DELAY, d0
-    move.w  d2, d1
-    bsr     sb_push2
-    move.l  (sp)+, d0
-    and.l   #$FFFF, d2
-    add.l   d2, SB_T(a0)            ; once queued: the hook reads it
+    add.l   d2, SB_T(a0)
+    add.w   d2, SB_PEND(a0)
+    cmp.w   #SB_PEND_MAX, SB_PEND(a0)
+    bcs.s   .dl_more
+    bsr     sb_flush                ; long silences in pieces
 .dl_more:
     tst.l   d0
     bne.s   .dl_chunk
     movem.l (sp)+, d2-d3
 .dl_done:
+    rts
+
+; sb_flush: the delay held back, if any, into the queue. In: a0 =
+; res_sb. Clobbers d1/a1.
+sb_flush:
+    move.w  SB_PEND(a0), d1
+    beq.s   .fl_done
+    clr.w   SB_PEND(a0)
+    move.l  d0, -(sp)
+    move.w  #SBE_DELAY, d0
+    bsr     sb_push2
+    move.l  (sp)+, d0
+.fl_done:
     rts
 
 ; adlibStatus: the status register, as the timers have left it. The low
@@ -1711,33 +1703,6 @@ sb_status:
     beq.s   .st_done
     or.b    #$80, d0                ; IRQ: a timer has fired
 .st_done:
-    rts
-
-; adlibOut(port, val): an AdLib's or an OPL3's ports, for code written for
-; them. Even ports set the register ($388 bank 0, $38A bank 1), odd ones
-; write it. Only the port's low two bits count.
-sb_out:
-    move.l  4(sp), d0
-    move.l  8(sp), d1
-    lea     res_sb(pc), a0
-    btst    #0, d0
-    bne.s   .ou_data
-    and.w   #$FF, d1
-    btst    #1, d0
-    beq.s   .ou_bank0
-    or.w    #$100, d1
-.ou_bank0:
-    move.w  d1, SB_LATCH(a0)
-    rts
-.ou_data:
-    move.w  SB_LATCH(a0), d0
-    bra     sb_reg
-
-; adlibIn(port): the status from an even port, $FF from an odd one.
-sb_in:
-    btst    #0, 7(sp)
-    beq.s   sb_status
-    move.l  #$FF, d0
     rts
 
 ; sb_push: queue the word d0. sb_push2: d0 then d1, both or neither, so
@@ -1871,31 +1836,26 @@ res_xm:
     dc.w    0
     even
 ; The SBLA cookie's struct, struct blaster_api in
-; target/atarist/blaster/src/blaster.h at version 5: the same cookie as
+; target/atarist/blaster/src/blaster.h at version 2: the same cookie as
 ; the DMA emulator's, which on a plain ST is the one that answers. The
 ; entry points are filled in by sb_install.
 API_WRITE           equ 12
 API_STATUS          equ 16
-API_OPEN            equ 28
+API_OPENAS          equ 28
 API_CLOSE           equ 32
 API_DELAY           equ 36
-API_OUT             equ 40
-API_IN              equ 44
-API_LEVELS          equ 48
-API_OPENAS          equ 52
-API_READ            equ 56
+API_READ            equ 40
+API_LEVELS          equ 44
 res_api:
     dc.l    SBLA_COOKIE             ; magic
-    dc.w    5                       ; version
+    dc.w    2                       ; version
     dc.w    1                       ; backend: the Multi-device
     dc.l    14                      ; flags: OPL2, OPL3, the YM
     dc.l    0, 0                    ; adlibWrite, adlibStatus
     dc.l    0, 0                    ; stats, log: the emulator's, not ours
-    dc.l    0, 0, 0                 ; open, close, delay
-    dc.l    0, 0                    ; out, in
-    dc.l    0                       ; levels
-    dc.l    0                       ; openAs
+    dc.l    0, 0, 0                 ; openAs, close, delay
     dc.l    0                       ; read
+    dc.l    0                       ; levels
     even
 ; The SBLA struct's levels: seq, then the window's record for what is
 ; being heard (sblevel_record in rp/src/include/sbstream.h), copied by
@@ -1904,37 +1864,36 @@ res_levels:
     dc.w    0
     dcb.b   32, 0
     even
-; do_sb's and the API's state, at these offsets from res_sb.
-SB_BUF              equ 0           ; long: the DMA buffer, 0 = no DMA
+; do_sb's and the API's state, at these offsets from res_sb. SB_REQ and
+; SB_RUN: an output (SBO_*), its byte (sb_openas) and its rate, in a
+; long, 0 for none.
+SB_BUF              equ 0           ; long: the output buffer
 SB_W                equ 4           ; word: buffer offset written up to
 SB_R                equ 6           ; word: ring offset read up to
-SB_WANT             equ 8           ; byte: a program has it open
-SB_RUN              equ 9           ; byte: the DMA is playing it
-SB_QBUF             equ 10          ; long: the write queue
-SB_QW               equ 14          ; word: queue offset the API writes at
-SB_QR               equ 16          ; word: queue offset the hook reads at
-SB_BANK             equ 18          ; byte: the bank the queue is in, $FF none
-SB_STAT             equ 19          ; byte: the status's timer flags
-SB_T                equ 20          ; long: the program's stream time, frames
-SB_FRAC             equ 24          ; word: and what is less than a frame
-SB_TC               equ 26          ; word: stream time at the queue's head
-SB_LATCH            equ 28          ; word: adlibOut's register
-SB_PARENT           equ 30          ; long: the opener's parent process
-SB_OWNED            equ 34          ; byte: SB_PARENT is known
-SB_OUT              equ 36          ; word: the session's output, SBO_*
-SB_HZ               equ 38          ; word: its rate, as the RP is told it
-SB_TADR             equ 42          ; byte: a stream's Timer A data
-SB_LSH              equ 43          ; byte: ring offset >> this = record*32
-SB_HZ0              equ 44          ; long: notes: _hz_200 at the start
-SB_R0               equ 48          ; word: notes: the ring offset then
-SB_OLDTAC           equ 50          ; byte: a stream: Timer A's control before,
-SB_OLDTAD           equ 51          ; byte: its data,
-SB_OLDIE            equ 52          ; byte: its IERA bit,
-SB_OLDIM            equ 53          ; byte: and its IMRA bit
-SB_DMASK            equ 54          ; word: DMA: the buffer's size, less 1
-SB_DMODE            equ 56          ; byte: DMA: the mode register's value
+SB_REQ              equ 8           ; long: what the program asked for
+SB_RUN              equ 12          ; long: what the hook is playing
+SB_QBUF             equ 16          ; long: the write queue
+SB_QW               equ 20          ; word: queue offset the API writes at
+SB_QR               equ 22          ; word: queue offset the hook reads at
+SB_BANK             equ 24          ; byte: the bank the queue is in, $FF none
+SB_STAT             equ 25          ; byte: the status's timer flags
+SB_T                equ 26          ; long: the program's stream time, frames
+SB_FRAC             equ 30          ; word: and what is less than a frame
+SB_TC               equ 32          ; word: stream time at the queue's head
+SB_PEND             equ 34          ; word: frames of delay not yet queued
+SB_PARENT           equ 36          ; long: the opener's parent process
+SB_OWNED            equ 40          ; byte: SB_PARENT is known
+SB_DMA              equ 41          ; byte: there is DMA sound
+SB_RD               equ 42          ; word: a mix: buffer offset read up to
+SB_DMASK            equ 44          ; word: the buffer's size, less 1
+SB_HZ0              equ 46          ; long: notes: _hz_200 at the start
+SB_R0               equ 50          ; word: notes: the ring offset then
+SB_OLDTAC           equ 52          ; byte: a stream: Timer A's control before,
+SB_OLDTAD           equ 53          ; byte: its data,
+SB_OLDIE            equ 54          ; byte: its IERA bit,
+SB_OLDIM            equ 55          ; byte: and its IMRA bit
 res_sb:
-    dcb.b   58, 0
+    dcb.b   56, 0
     even
 ; The cookie jar install_cookie makes where TOS has none.
 res_jar:

@@ -207,6 +207,64 @@ int main(void)
                   (uint16_t)(0x2000 + (SBSTREAM_QUEUE - 1) % 256),
           "a full queue is played at once, oldest first");
 
+    /* A move to another output plays what was waiting, now, in order,
+     * and leaves the queue empty. */
+    sbstream_reset(&s, SOUND_LATENCY);
+    nOverflowed = 0;
+    ev[0] = 0x2001;
+    ev[1] = SBSTREAM_DELAY;
+    ev[2] = 100;
+    ev[3] = 0x2002;
+    sbstream_frame(&s, 0, 100, 0, ev, 4, overflow, NULL);
+    sbstream_flush(&s, overflow, NULL);
+    check(nOverflowed == 2 && overflowed[0] == 0x2001 &&
+              overflowed[1] == 0x2002 && s.head == s.tail,
+          "a flush plays what waits, in order, and empties the queue");
+
+    /* The resident holds a program's delays back until its next write
+     * (sb_flush), while its time moves on every tick: a write every
+     * fourth 560 Hz tick keeps its spacing. */
+    {
+        uint16_t pend = 0, t = 0, tc = 0;
+        unsigned ticks = 0, m = 0;
+
+        sbstream_reset(&s, SOUND_LATENCY);
+        heard = 1000;
+        acc = 0;
+        for (int hook = 0; hook < 100; hook++) {
+            unsigned k = 0;
+            uint16_t at = tc;
+            for (int tick = 0; tick < 11 + (hook % 5 == 0); tick++) {
+                uint16_t d;
+                if (++ticks % 4 == 0) {
+                    if (pend) {
+                        ev[k++] = SBSTREAM_DELAY;
+                        ev[k++] = pend;
+                        tc = (uint16_t)(tc + pend);
+                        pend = 0;
+                    }
+                    ev[k++] = 0xB020;
+                }
+                acc += tickFrames;
+                d = (uint16_t)acc;
+                acc -= d;
+                pend = (uint16_t)(pend + d);
+                t = (uint16_t)(t + d);
+            }
+            sbstream_frame(&s, heard, t, at, ev, k, overflow, NULL);
+            heard = (uint16_t)(heard + 25033 / 50 + (hook % 3 == 0));
+            m += drain(pos + m, word + m, 8192 - m);
+        }
+        worst = 0;
+        for (unsigned i = 100; i < m; i++) {
+            int err = abs((int16_t)(uint16_t)(pos[i] - pos[i - 1]) -
+                          (int)(4 * tickFrames + 0.5));
+            if (err > worst) worst = err;
+        }
+        check(m > 200 && worst <= 2,
+              "delays held back to the next write keep its spacing");
+    }
+
     printf("\nsbstream: levels\n\n");
     check(sblevels_log(0) == 0 && sblevels_log(1) == 0 &&
               sblevels_log(2) == 16 && sblevels_log(3) == 24 &&

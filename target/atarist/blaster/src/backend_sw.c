@@ -19,7 +19,7 @@
  */
 
 #include "backend.h"
-#include "blaster.h"
+#include "blaster_emu.h"
 #include "ymtab.h"
 
 #define YM_SELECT (*(volatile uint8_t *)0xFFFF8800)

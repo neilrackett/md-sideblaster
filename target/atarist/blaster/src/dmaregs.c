@@ -34,7 +34,7 @@
 #include "dmaregs.h"
 
 #include "backend.h"
-#include "blaster.h"
+#include "blaster_emu.h"
 
 #define CTRL_PLAY 0x01
 #define CTRL_LOOP 0x02

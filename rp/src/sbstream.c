@@ -20,6 +20,14 @@ void sbstream_reset(sbstream *s, uint16_t latency) {
   s->latency = latency;
 }
 
+void sbstream_flush(sbstream *s, void (*play)(void *ctx, uint16_t word),
+                    void *ctx) {
+  while (s->head != s->tail) {
+    play(ctx, s->q[s->head].word);
+    s->head = (uint16_t)((s->head + 1u) % SBSTREAM_QUEUE);
+  }
+}
+
 static void put(sbstream *s, uint16_t pos, uint16_t word,
                 void (*overflow)(void *ctx, uint16_t word), void *ctx) {
   uint16_t next = (uint16_t)((s->tail + 1u) % SBSTREAM_QUEUE);
@@ -27,10 +35,7 @@ static void put(sbstream *s, uint16_t pos, uint16_t word,
   if (next == s->head) {
     /* Full: play everything now, oldest first, so the order survives
      * even though the timing does not. */
-    while (s->head != s->tail) {
-      overflow(ctx, s->q[s->head].word);
-      s->head = (uint16_t)((s->head + 1u) % SBSTREAM_QUEUE);
-    }
+    sbstream_flush(s, overflow, ctx);
     overflow(ctx, word);
     return;
   }

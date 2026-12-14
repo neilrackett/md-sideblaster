@@ -20,7 +20,7 @@
 int main(void) {
   int i;
 
-  if (!adlib_init() || adlib_open() != 0) {
+  if (!adlib_init() || adlib_open() < 0) {
     (void)Cconws("SBEXIT: no MD/SideBlaster OPL3\r\n");
     return 1;
   }

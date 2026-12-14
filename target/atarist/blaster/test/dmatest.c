@@ -21,7 +21,7 @@
 #include <mint/osbind.h>
 #include <stdint.h>
 
-#include "../src/blaster.h"
+#include "../src/blaster_emu.h"
 
 #define DMA_CTRL (*(volatile uint8_t *)0xFFFF8901)
 #define DMA_START_H (*(volatile uint8_t *)0xFFFF8903)

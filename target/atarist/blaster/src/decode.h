@@ -14,7 +14,7 @@
 
 #include <stdint.h>
 
-#include "blaster.h"
+#include "blaster_emu.h"
 
 /* The registers buserr.S saves with movem.l d0-d7/a0-a6, followed by the
  * 68000's group 0 frame, exactly as they lie on the stack. On the 68000

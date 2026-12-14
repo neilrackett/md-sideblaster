@@ -20,7 +20,7 @@
 | Each ISR saves only what it uses, a0 and d0 (d1 too, briefly, in
 | stereo), because every cycle here is spent 6269 times a second.
 
-#include "blaster.h"
+#include "blaster_emu.h"
 
 #ifdef BACKEND_SW
 #include "backend_sw.inc"

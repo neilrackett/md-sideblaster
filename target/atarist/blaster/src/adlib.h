@@ -1,6 +1,29 @@
 /*
- * Copyright (C) 2026 Neil Rackett
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (c) 2026, Neil Rackett
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are
+ * met:
+ *
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
+ * IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
+ * TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
+ * PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+ * HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+ * SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED
+ * TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+ * PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+ * LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+ * NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+ * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
 /**
@@ -16,7 +39,8 @@
  *
  *  2. Call adlib_init() once at start: 0 means there is no OPL. It reads
  *     the cookie jar, so not from an interrupt. Then adlib_open() before
- *     playing, and adlib_close() when done.
+ *     playing (the DMA where there is one, the YM where not; or
+ *     adlib_open_as to choose), and adlib_close() when done.
  *
  *  3. Most engines write the chip through one function of their own
  *     (id's alOut, Chocolate Doom's OPL_WriteRegister). Make it call
@@ -36,22 +60,28 @@
  *
  *  4. The one thing a PC driver never did: say how time passes, with
  *     adlib_delay_us(us), as the driver's ticks go by (a 560 Hz driver:
- *     adlib_delay_us(1786) a tick). The writes are then played exactly
- *     that far apart, about 120 ms later. A driver that keeps no time
- *     still plays, its writes grouped to the resident's 20 ms ticks.
+ *     adlib_delay_us(1786) a tick, whether it wrote anything or not).
+ *     The writes are then played exactly that far apart, about 140 ms
+ *     later. A driver that keeps no time still plays, its writes
+ *     grouped to the resident's 20 ms ticks.
  *
  *  5. Where the program has a mixer of its own (an STE game's sound
  *     effects), open the OPL with adlib_open_as(ADLIB_OUT_MIX, rate) at
  *     the mixer's rate and have the mixer add adlib_read(buf, frames)'s
- *     bytes in as one more voice. The music then shares the program's
- *     output, at its rate, rather than taking the DMA from it.
+ *     signed bytes in as one more voice, every time it mixes, even
+ *     while the music is muted: the reads are what keep it going. The
+ *     music then shares the program's output, at its rate, rather than
+ *     taking the DMA from it. adlib_open_as while open moves the music
+ *     without a break, so a program can start on the DMA and move into
+ *     its mixer once that is running.
  *
  * AdLib detection works as on a PC. Every function but adlib_init only
- * touches RAM, so it may be called from user mode or an interrupt;
- * adlib_read also reads the cartridge, and wants supervisor mode on a
- * Mega STE.
+ * touches RAM, so it may be called from user mode or an interrupt.
  * Arguments are widened here, so a program built with -mshort can call
  * these as they are. blaster.h has the rest: the outputs, the levels.
+ *
+ * This header and blaster.h are under the BSD 2-clause licence above, so
+ * a program of any licence can include them: copy both into it.
  */
 
 #ifndef ADLIB_H
@@ -74,13 +104,16 @@ extern const struct blaster_api *adlib_api;
 /* 1 when there is an OPL (and adlib_api is set), 0 when not. */
 int adlib_init(void);
 
-/* 0: playing. Not 0: already open. */
-static inline long adlib_open(void) { return adlib_api->adlibOpen(); }
-
-/* The rate played at (notes: 200 sets a second), -1 already open, -2
- * that output is not here. */
+/* The rate played at (notes: 200 sets a second), or -2 when that output
+ * is not here. While open, the music moves there and carries on. */
 static inline long adlib_open_as(int out, long hz) {
   return adlib_api->adlibOpenAs(out, hz);
+}
+
+/* adlib_open_as(ADLIB_OUT_AUTO, 0): the DMA where there is one, at
+ * 25,033 Hz, and the notes on the YM where not. */
+static inline long adlib_open(void) {
+  return adlib_open_as(ADLIB_OUT_AUTO, 0);
 }
 
 /* ADLIB_OUT_MIX: the next frames, signed bytes, into dst. How many were
@@ -95,15 +128,23 @@ static inline void adlib_write(int reg, int val) {
   adlib_api->adlibWrite((long)reg, (long)val);
 }
 
+static inline int adlib_status(void) { return (int)adlib_api->adlibStatus(); }
+
+/* A PC's ports: an even one ($388, or $38A for the OPL3's second bank)
+ * selects a register, an odd one writes it; reading an even one is the
+ * status. */
+extern int adlib_latch;
+
 static inline void adlib_outb(int port, int val) {
-  adlib_api->adlibOut((long)port, (long)val);
+  if (port & 1)
+    adlib_write(adlib_latch, val);
+  else
+    adlib_latch = ((port & 2) << 7) | (val & 0xFF);
 }
 
 static inline int adlib_inb(int port) {
-  return (int)adlib_api->adlibIn((long)port);
+  return port & 1 ? 0xFF : adlib_status();
 }
-
-static inline int adlib_status(void) { return (int)adlib_api->adlibStatus(); }
 
 static inline void adlib_delay_us(long us) { adlib_api->adlibDelay(us); }
 
@@ -116,6 +157,7 @@ static inline const struct blaster_levels *adlib_levels(void) {
 #include <mint/osbind.h>
 
 const struct blaster_api *adlib_api;
+int adlib_latch;
 
 /* The first SBLA with an OPL: the DMA emulator, BLASTER.PRG, publishes
  * one without (version 1). In supervisor mode, for the jar. */
@@ -124,7 +166,7 @@ static long adlibFind(void) {
 
   for (; c && c[0]; c += 2) {
     const struct blaster_api *a = (const struct blaster_api *)c[1];
-    if (c[0] == BLASTER_ID && a->version >= 5 &&
+    if (c[0] == BLASTER_ID && a->version >= BLASTER_VERSION_OPL &&
         (a->flags & BLASTER_FLAG_OPL2)) {
       adlib_api = a;
       break;

@@ -72,19 +72,25 @@ def main():
         check(db < -30, f"OPL3 {name} only ({db:.0f} dB on the other side)")
 
     # Then each a note and 0.3 s of rest, both sides alike: the DMA at
-    # 12,517 Hz and at 6,258, and the mix through SBTEST's own mixer
+    # 12,517 Hz and at 6,258, and a note that starts on the DMA and is
+    # held while the music moves into SBTEST's own mixer: still there,
+    # 0.5 s on, only if the move kept the chip as it was
     t = t0 + 150 * TICK
-    for name, hz in (("the DMA at 12,517 Hz", 440), ("the DMA at 6,258 Hz", 440),
-                     ("the mix", 659)):
-        t = onset(t)
+    # (name, pitch, a new note?, the window after its onset)
+    for name, hz, new, a, b in (
+            ("the DMA at 12,517 Hz", 440, True, 0.1, 0.4),
+            ("the DMA at 6,258 Hz", 440, True, 0.1, 0.4),
+            ("the DMA before the move", 659, True, 0.05, 0.25),
+            ("the mix after it", 659, False, 0.55, 0.75)):
+        if new:
+            t = onset(quiet_from(t) if t > t0 + 150 * TICK else t)
         if t is None:
             check(False, f"{name} is heard")
             break
-        l, r = seg(t + 0.1, t + 0.4)
+        l, r = seg(t + a, t + b)
         f = pitch(l, sr)
         check(abs(f - hz) < hz * 0.02, f"{name}: {hz} Hz ({f:.1f})")
         check(np.allclose(l, r, atol=2), f"{name}: the same on both sides")
-        t = quiet_from(t)
 
     print(f"SBTEST-SOUND {rec.fails}")
     return 1 if rec.fails else 0

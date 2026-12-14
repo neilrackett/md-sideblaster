@@ -241,19 +241,34 @@ In the sibling `atarist-stdl` repo:
   - OPLDEMO plays a hi-hat on the voices over the music. In EmuMD on
     an STE it reports "mixed with a hi-hat", and both are heard. On a
     plain ST it plays on the YM.
-- Still to do: commit and tag STDL (a minor bump, v1.41.0), then in
-  Omnispeak call `STDL_OplDelay` once a tick in `SD_STDL_VBL`'s burst
-  and bump the submodule.
+- Committed on STDL's `sideblaster` branch; Omnispeak calls
+  `STDL_OplDelay` once a tick in `SD_STDL_VBL`'s burst (its
+  `sideblaster` branch). Still to do: merge and tag STDL (v1.41.0), and
+  point Omnispeak's submodule at the tag.
+
+**Simplified 2026-12-14** (all three `sideblaster` branches), so a game
+needs less to know, through STDL or not:
+- `adlibOpenAs` while open moves the music to the new output and it
+  carries on (no chip reset). STDL's register shadow, replay and
+  "moving" flag went with it.
+- `adlibRead` reads only RAM: the hook keeps a buffer full for it, as it
+  does for the DMA. No supervisor mode, no Mega STE cache rule.
+- The cookie is cut to what only the resident can do (version 2):
+  `adlib_open`, `adlib_outb` and `adlib_inb` are inlines in `adlib.h`.
+- The resident settles the rate; the RP takes it and says how big a
+  level record is (`SOUND_HDR_LSH`). Nothing is reckoned on both sides,
+  and STDL passes its rate through.
+- Delays are held back until the next write, so a driver that calls
+  `adlibDelay` every tick costs nothing on the ticks it writes nothing.
+- The DMA copy uses `movem`: 4.5%, 2.8% and 2.0% of an 8 MHz STE at 25,
+  12.5 and 6.25 kHz. The mix costs 4.1% with SBTEST's mixer (was 2.9%,
+  reading the window in place).
 
 ### 6. Commander Keen 4-6 (Omnispeak) with the OPL
 
-- **It can't be tested in EmuMD as things stand.** Keen 4 is about 1.8 MB,
-  which doesn't fit a floppy. EmuMD can't have a GEMDOS drive, because one
-  takes the cartridge's first 1 KB.
-- **Options:**
-  - an ACSI hard disk image. EmuTOS reads FAT16 partitions on ACSI without a
-    driver, which would also suit other big ports;
-  - straight to the Mega STE.
+- **Run in EmuMD on 2026-12-14** from a 1.44 MB HD floppy on the Mega
+  STE (`--fastfdc on --memsize 4`): logo, title and demo, with the FM
+  music through the DMA at 12,517 Hz. Not yet on hardware.
 - **Drums:** dbopl plays rhythm mode, so whether Keen uses it no longer
   matters.
 

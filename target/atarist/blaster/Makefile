@@ -35,7 +35,7 @@ TSR_SRC     = $(SRC)/main.c $(SRC)/jar.c $(SRC)/decode.c $(SRC)/dmaregs.c \
 TSR_DEP     = $(TSR_SRC) $(wildcard $(SRC)/*.h) $(SRC)/backend_sw.inc
 
 TEST_SRC    = $(TEST)/dmatest.c $(TEST)/dmatest_s.S
-TEST_DEP    = $(TEST_SRC) $(SRC)/blaster.h
+TEST_DEP    = $(TEST_SRC) $(SRC)/blaster.h $(SRC)/blaster_emu.h
 
 .PHONY: all clean
 all: $(DIST)/BLASTER.PRG $(DIST)/DMATEST.PRG $(DIST)/SNDCLR.PRG $(DIST)/SBTEST.PRG \
@@ -52,11 +52,11 @@ $(DIST)/SNDCLR.PRG: $(TEST)/sndclr.c | $(DIST)
 	$(CC) $(CFLAGS) $(CMINIPRE) $(TEST)/sndclr.c $(CMINIPOST) -o $@
 
 # The Multi-device's OPL3, from the ST (emu/sbtest.sh plays them in EmuMD)
-SB_DEP = $(TEST)/sbtest.h $(SRC)/blaster.h ../../../rp/src/include/sound.h
+SB_DEP = $(TEST)/sbtest.h $(SRC)/blaster.h $(SRC)/adlib.h ../../../rp/src/include/sound.h
 $(DIST)/SBTEST.PRG: $(TEST)/sbtest.c $(SB_DEP) | $(DIST)
 	$(CC) $(CFLAGS) $(CMINIPRE) $(TEST)/sbtest.c $(CMINIPOST) -o $@
 
-$(DIST)/SBEXIT.PRG: $(TEST)/sbexit.c $(SRC)/blaster.h | $(DIST)
+$(DIST)/SBEXIT.PRG: $(TEST)/sbexit.c $(SRC)/blaster.h $(SRC)/adlib.h | $(DIST)
 	$(CC) $(CFLAGS) $(CMINIPRE) $(TEST)/sbexit.c $(CMINIPOST) -o $@
 
 # and on a plain ST, through the YM (emu/sbymtest.sh)
