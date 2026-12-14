@@ -52,8 +52,7 @@ $(DIST)/SNDCLR.PRG: $(TEST)/sndclr.c | $(DIST)
 	$(CC) $(CFLAGS) $(CMINIPRE) $(TEST)/sndclr.c $(CMINIPOST) -o $@
 
 # The Multi-device's OPL3, from the ST (emu/sbtest.sh plays them in EmuMD)
-SB_DEP = $(TEST)/sbtest.h $(SRC)/blaster.h ../../../rp/src/include/sound.h \
-         ../../../rp/src/include/selftest.h
+SB_DEP = $(TEST)/sbtest.h $(SRC)/blaster.h ../../../rp/src/include/sound.h
 $(DIST)/SBTEST.PRG: $(TEST)/sbtest.c $(SB_DEP) | $(DIST)
 	$(CC) $(CFLAGS) $(CMINIPRE) $(TEST)/sbtest.c $(CMINIPOST) -o $@
 
@@ -63,24 +62,6 @@ $(DIST)/SBEXIT.PRG: $(TEST)/sbexit.c $(SRC)/blaster.h | $(DIST)
 # and on a plain ST, through the YM (emu/sbymtest.sh)
 $(DIST)/SBYM.PRG: $(TEST)/sbym.c $(SB_DEP) | $(DIST)
 	$(CC) $(CFLAGS) $(CMINIPRE) $(TEST)/sbym.c $(CMINIPOST) -o $@
-
-# The same tests stripped, for the firmware to carry and run itself
-# (rp/src/include/selftest.h): tools/selftest_blob.py makes them a header.
-SELFTEST = $(DIST)/selftest
-.PHONY: selftest
-selftest: $(SELFTEST)/SBEXIT.PRG $(SELFTEST)/SBTEST.PRG $(SELFTEST)/SBYM.PRG
-
-$(SELFTEST)/SBEXIT.PRG: $(TEST)/sbexit.c $(SB_DEP) | $(SELFTEST)
-	$(CC) $(CFLAGS) -s $(CMINIPRE) $(TEST)/sbexit.c $(CMINIPOST) -o $@
-
-$(SELFTEST)/SBTEST.PRG: $(TEST)/sbtest.c $(SB_DEP) | $(SELFTEST)
-	$(CC) $(CFLAGS) -s $(CMINIPRE) $(TEST)/sbtest.c $(CMINIPOST) -o $@
-
-$(SELFTEST)/SBYM.PRG: $(TEST)/sbym.c $(SB_DEP) | $(SELFTEST)
-	$(CC) $(CFLAGS) -s $(CMINIPRE) $(TEST)/sbym.c $(CMINIPOST) -o $@
-
-$(SELFTEST):
-	mkdir -p $(SELFTEST)
 
 $(DIST):
 	mkdir -p $(DIST)

@@ -38,8 +38,6 @@
 #include "rumble.h"
 #include "sdcard.h"
 #include "select.h"
-#include "selftest.h"
-#include "selftest_images.h"
 #include "sound.h"
 #include "target_firmware.h"  // Include the target firmware binary
 #include "term.h"
@@ -270,30 +268,6 @@ static bool helpToggleValid = false;
 #define SIDEPAD_AUTOEXIT_SECONDS 10
 static bool autoExitActive = false;
 static bool autoExitCancelled = false;
-
-// The hardware tests (selftest.h): set at boot while the SD card holds
-// SELFTEST_TRIGGER. Then the countdown runs with no pad, and the exit
-// leaves the test programs and their flag for the resident's installer.
-static bool testMode = false;
-_Static_assert(SELFTEST_OFFSET >= SOUND_RING_OFFSET + SOUND_RING_SIZE,
-               "the tests sit after the OPL's ring");
-_Static_assert(SELFTEST_END == CHANDLER_FRAMEBUFFER_OFFSET,
-               "and end at the framebuffer");
-_Static_assert(SELFTEST_SHARED_VARIABLES == CHANDLER_SHARED_VARIABLES_OFFSET,
-               "the ST finds the slots where chandler puts them");
-_Static_assert(sizeof(selftest_images) <= SELFTEST_END - SELFTEST_OFFSET,
-               "the test programs fit the window");
-_Static_assert(sizeof(selftest_images) % 2 == 0, "a whole number of words");
-
-// One line of the tests' output: to the SD card's log, and the console.
-static void testLog(const char *line) {
-  FIL f;
-  DPRINTF("TEST: %s\n", line);
-  if (f_open(&f, SELFTEST_LOG, FA_OPEN_APPEND | FA_WRITE) != FR_OK) return;
-  f_puts(line, &f);
-  f_puts("\r\n", &f);
-  f_close(&f);
-}
 static absolute_time_t autoExitDeadline;
 
 // Box-drawing and block glyphs from u8g2_font_amstrad_cpc_extended_8f. Codes
@@ -482,8 +456,7 @@ static void renderControllerScreen(const controller_state_t *state,
     if (secs < 1) secs = 1;  // never display 0; loop exits
     char countdown[TERM_SCREEN_SIZE_X + 1];
     int n = snprintf(countdown, sizeof(countdown),
-                     "%s in %ds (any key to cancel)",
-                     testMode ? "Tests" : "Exit", secs);
+                     "Exit in %ds (any key to cancel)", secs);
     size_t countdownLen = (n < 0) ? 0 : (size_t)n;
     if (countdownLen > TERM_SCREEN_SIZE_X - 1 - LEFT_MARGIN) {
       countdownLen = TERM_SCREEN_SIZE_X - 1 - LEFT_MARGIN;
@@ -950,21 +923,6 @@ static void exitToGemDesktop(void) {
   SET_SHARED_VAR(SIDEPAD_XPAD_ENABLED_SLOT, xpadMode ? 1u : 0u,
                  (uintptr_t)&__rom_in_ram_start__,
                  CHANDLER_SHARED_VARIABLES_OFFSET);
-  // The hardware tests (selftest.h): the programs into the window, two
-  // bytes a word with the first the ST's even one, then the flag the
-  // installer reads on the CMD_START below.
-  if (testMode) {
-    volatile uint16_t *w =
-        (volatile uint16_t *)((uintptr_t)&__rom_in_ram_start__ +
-                              SELFTEST_OFFSET);
-    for (size_t i = 0; i < sizeof(selftest_images); i += 2)
-      w[i / 2] = (uint16_t)(selftest_images[i] << 8 | selftest_images[i + 1]);
-    SET_SHARED_VAR(SELFTEST_ACK_SLOT, 0u, (uintptr_t)&__rom_in_ram_start__,
-                   CHANDLER_SHARED_VARIABLES_OFFSET);
-    SET_SHARED_VAR(SELFTEST_FLAG_SLOT, 1u, (uintptr_t)&__rom_in_ram_start__,
-                   CHANDLER_SHARED_VARIABLES_OFFSET);
-    testLog("== MD/SideBlaster " RELEASE_VERSION ": hardware tests ==");
-  }
   // Lay down the Xpad block before the m68k installer runs, because the same
   // CMD_START burst that installs the hook also installs the cookie pointing
   // at it. A consumer that looked before this ran would find a valid cookie
@@ -1182,32 +1140,6 @@ static void sidepadInputCb(TransmissionProtocol *protocol,
         rumble_onFrame(payloadPtr);
       }
       break;
-    case APP_TEST_LOG:
-      // A line of the tests' output (selftest.h): its number, its length,
-      // then its text, two characters a word. Written once, however often
-      // it is sent, and its number echoed so the ST sends the next.
-      if (testMode && (payloadPtr != NULL) && (protocol->payload_size >= 8)) {
-        static uint16_t taken;
-        uint16_t seq = payloadPtr[0];
-        if (seq != taken) {
-          char line[SELFTEST_LINE_MAX + 1];
-          unsigned len = payloadPtr[1];
-          if (len > SELFTEST_LINE_MAX) len = SELFTEST_LINE_MAX;
-          if (len > protocol->payload_size - 8u)
-            len = protocol->payload_size - 8u;
-          for (unsigned i = 0; i < len; i++) {
-            uint16_t word = payloadPtr[2 + i / 2];
-            line[i] = (char)((i & 1) ? word : word >> 8);
-          }
-          line[len] = 0;
-          testLog(line);
-          taken = seq;
-        }
-        SET_SHARED_VAR(SELFTEST_ACK_SLOT, taken,
-                       (uintptr_t)&__rom_in_ram_start__,
-                       CHANDLER_SHARED_VARIABLES_OFFSET);
-      }
-      break;
     default:
       break;
   }
@@ -1367,8 +1299,6 @@ void emul_start() {
             sdcardErr);
   } else {
     DPRINTF("SD card found & initialized\n");
-    testMode = f_stat(SELFTEST_TRIGGER, NULL) == FR_OK;
-    if (testMode) DPRINTF("Tests: %s found\n", SELFTEST_TRIGGER);
   }
 
   // Initialize the display again (in case the terminal emulator changed it)
@@ -1422,12 +1352,6 @@ void emul_start() {
   // The main loop runs until the user decides to exit.
   // For testing purposes, this app only shows commands to manage the settings
   DPRINTF("Start the app loop here\n");
-  // With the tests to run, count down to them with no pad needed. A key
-  // still cancels it, and the tests then run whenever ESC leaves.
-  if (testMode) {
-    autoExitActive = true;
-    autoExitDeadline = make_timeout_time_ms(SIDEPAD_AUTOEXIT_SECONDS * 1000);
-  }
   while (getKeepActive()) {
     // Drain the ROM3 command ring → dispatch to registered callbacks
     // (sidepadInputCb handles single-key shortcuts).
@@ -1445,7 +1369,7 @@ void emul_start() {
     if (connState.connected && !prevConnected && !autoExitCancelled) {
       autoExitActive = true;
       autoExitDeadline = make_timeout_time_ms(SIDEPAD_AUTOEXIT_SECONDS * 1000);
-    } else if (!connState.connected && !testMode) {
+    } else if (!connState.connected) {
       autoExitActive = false;
     }
     prevConnected = connState.connected;

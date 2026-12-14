@@ -128,7 +128,6 @@ int main(void) {
     screenEnd();
     return 1;
   }
-  logStart();
   check(SB_HDR(SOUND_HDR_MAGIC) == SOUND_MAGIC, "the RP's sound header is there");
   check(!(cookie(0x5F534E44L) & 2), "this ST has no DMA sound"); /* _SND */
 

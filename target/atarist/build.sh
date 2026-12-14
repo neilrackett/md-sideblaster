@@ -131,22 +131,3 @@ echo "Copied $target_firmware to rp/src/include/$target_firmware"
 
 rm $target_firmware
 echo "Removed $target_firmware"
-
-# The hardware tests the firmware carries and runs when the SD card has
-# /SIDEBLASTER/RUNTESTS (rp/src/include/selftest.h): SBEXIT, SBTEST and
-# SBYM, stripped, as a header the RP copies into the cartridge window.
-# Fail hard, as for target_firmware.h: a stale header would run old tests.
-STCMD_NO_TTY=1 ST_WORKING_FOLDER=$mount_root stcmd make -C "$st_rel/blaster" selftest
-selftest_status=$?
-if [ "$selftest_status" -ne 0 ]; then
-    echo "ERROR: building the hardware tests failed (status $selftest_status)"
-    exit 8
-fi
-selftest_dist="$working_folder/blaster/dist/selftest"
-if ! python3 "$working_folder/blaster/tools/selftest_blob.py" \
-        "$working_folder/../../rp/src/include/selftest_images.h" \
-        "$selftest_dist/SBEXIT.PRG" "$selftest_dist/SBTEST.PRG" \
-        "$selftest_dist/SBYM.PRG"; then
-    echo "ERROR: selftest_blob.py failed; selftest_images.h NOT regenerated."
-    exit 8
-fi

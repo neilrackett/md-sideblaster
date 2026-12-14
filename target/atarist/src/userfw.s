@@ -72,14 +72,6 @@
 
 GEMDOS_Malloc       equ 72          ; trap #1
 GEMDOS_Mxalloc      equ 68          ; trap #1: TOS 2 on
-GEMDOS_Mfree        equ 73          ; trap #1
-GEMDOS_Mshrink      equ 74          ; trap #1
-GEMDOS_Pexec        equ 75          ; trap #1
-GEMDOS_Super        equ 32          ; trap #1
-GEMDOS_Pterm0       equ 0           ; trap #1
-EXEC_OS             equ $4FE        ; .l  the shell TOS starts after AUTO
-ROM4_BASE           equ $FA0000     ; where the cartridge image is seen
-TL_KEEP             equ 256+1024    ; test_launch: its basepage and stack
 EINVFN              equ -32         ; a GEMDOS function this TOS lacks
 XBIOS_Kbdvbase      equ 34          ; trap #14 -> KBDVECS pointer in d0
 KBDVECS_JOYVEC_OFF  equ 24          ; joyvec field within KBDVECS (offset 24!)
@@ -89,9 +81,6 @@ ETV_TIMER_VECTOR    equ $400        ; .l  etv_timer subroutine vector (every 4th
 BT_JOY_BYTE         equ $FA201F     ; LSB of shared-var slot 3 (RP writes it)
 HOOK_FLAG_ADDR      equ $FA202B     ; LSB of shared-var slot 6: 0 = VBL ($70), 1 = ETV ($400)
 XPAD_FLAG_ADDR      equ $FA2033     ; LSB of shared-var slot 8: 1 = publish the Xpad cookie
-; The firmware's built-in hardware tests (rp/src/include/selftest.h).
-SELFTEST_FLAG_ADDR  equ $FA2037     ; LSB of shared-var slot 9: 1 = run them
-SELFTEST_ADDR       equ $FA6800     ; ROM4 + SELFTEST_OFFSET: the programs
 ; Mouse packet in shared-var slot 5 ($FA2024), one byte each (RP writes them).
 ; move.l reads the slot big-endian, so byte0 is at the lowest address:
 BT_MOUSE_ENABLED    equ $FA2024     ; mouse mode on (1) / off (0)
@@ -231,7 +220,7 @@ XPAD_REQ_PTR_ADDR   equ (XPAD_BLOCK+XB_REQ)
 userfw:
     movem.l d0-d5/a0-a3, -(sp)
 
-    ; d5: a Mega STE's cache setting, with the cache off until .uf_done
+    ; d5: a Mega STE's cache setting, with the cache off until .uf_exit
     ; puts it back (MSTE_CACHE), or -1 on any other machine. After a warm
     ; reset a Mega STE can still have it on.
     moveq   #-1, d5
@@ -364,187 +353,12 @@ userfw:
     bsr     install_cookie
 
 .uf_exit:
-    ; The hardware tests, when the RP has left them, and only with the
-    ; block the OPL lives in: exec_os goes to test_launch, which runs
-    ; them after AUTO and then starts TOS's shell. Not from here: TOS 2.06
-    ; gives a program the boot stack's top as its supervisor stack, so
-    ; its interrupts overwrite every frame between there and here, TOS's
-    ; own included, and CA_INIT could not return. TOS sets exec_os afresh
-    ; on every boot, before CA_INIT.
-    tst.b   SELFTEST_FLAG_ADDR
-    beq.s   .uf_done
-    move.l  a3, d0
-    beq.s   .uf_done
-    move.l  EXEC_OS.w, (res_exec_os-resident_start)(a3)
-    lea     (res_exec-resident_start)(a3), a0
-    move.l  a0, EXEC_OS.w
-.uf_done:
     tst.l   d5
     bmi.s   .uf_cache_kept
     move.b  d5, MSTE_CACHE.w        ; a Mega STE's cache as it was
 .uf_cache_kept:
     movem.l (sp)+, d0-d5/a0-a3
     rts
-
-; -----------------------------------------------------------------------
-; The firmware's built-in hardware tests (rp/src/include/selftest.h). The
-; RP has put the programs in the window at SELFTEST_ADDR, laid out as
-; target/atarist/blaster/tools/selftest_blob.py writes them.
-;
-; test_launch is TOS's shell, through res_exec: a process, in user mode,
-; owning all free memory, with its basepage at 4(sp). It takes supervisor
-; mode on a stack in its own memory, which nothing TOS does can reach,
-; shrinks that memory to what it keeps, and runs the tests. Then it
-; starts the real shell as its child, as TOS would have, and if that ever
-; ends, ends too. In: a3 = the resident's block.
-; -----------------------------------------------------------------------
-test_launch:
-    move.l  4(sp), a4               ; a4: our basepage
-    clr.l   -(sp)
-    move.w  #GEMDOS_Super, -(sp)
-    trap    #1
-    addq.l  #6, sp
-    lea     TL_KEEP(a4), sp         ; a stack in what we keep
-    move.l  (res_exec_os-resident_start)(a3), EXEC_OS.w
-    move.l  #TL_KEEP, -(sp)
-    move.l  a4, -(sp)
-    clr.w   -(sp)
-    move.w  #GEMDOS_Mshrink, -(sp)
-    trap    #1
-    lea     12(sp), sp
-
-    ; SBEXIT, then SBTEST where there is DMA sound (the resident has a DMA
-    ; buffer) or SBYM where there is not. A Mega STE runs SBTEST again at
-    ; 16 MHz with its cache on, then has its setting back.
-    moveq   #0, d0                  ; SBEXIT
-    bsr     run_image
-    moveq   #1, d0                  ; SBTEST, with DMA sound
-    tst.l   (res_sb-resident_start+SB_BUF)(a3)
-    bne.s   .tl_go
-    moveq   #2, d0                  ; SBYM, without
-.tl_go:
-    bsr     run_image
-    tst.b   (res_mste-resident_start)(a3)
-    beq.s   .tl_shell
-    move.b  MSTE_CACHE.w, -(sp)
-    move.b  #3, MSTE_CACHE.w        ; 16 MHz, the cache on
-    moveq   #1, d0                  ; SBTEST again
-    bsr     run_image
-    move.b  (sp)+, MSTE_CACHE.w
-
-.tl_shell:
-    bsr.s   pexec_new
-    bmi.s   .tl_end
-    move.l  EXEC_OS.w, 8(a6)        ; p_tbase: the shell
-    bsr     pexec_go
-.tl_end:
-    move.w  #GEMDOS_Pterm0, -(sp)
-    trap    #1
-
-; A basepage over the largest free block (Pexec 5), with a copy of our
-; environment and an empty command line. Out: a6 = it, N set when there
-; is none. The traps keep d3-d7/a3-a6.
-pexec_new:
-    clr.l   -(sp)                   ; the environment: a copy of ours
-    pea     rt_cmd(pc)              ; an empty command line
-    clr.l   -(sp)                   ; no file
-    move.w  #5, -(sp)
-    move.w  #GEMDOS_Pexec, -(sp)
-    trap    #1
-    lea     16(sp), sp
-    move.l  d0, a6
-    tst.l   d0
-    rts
-
-; Load program d0 of the blob and run it, as TOS runs one from a disk: a
-; basepage (pexec_new), its text and data copied in from the window, its
-; BSS cleared and its fixups applied, then pexec_go.
-run_image:
-    lea     SELFTEST_ADDR, a4
-    lsl.w   #2, d0
-    move.l  (a4,d0.w), d1           ; the program's offset in the blob
-    lea     (a4,d1.l), a5           ; a5: its header, $601A ...
-    bsr.s   pexec_new
-    bmi.s   .ri_done
-    lea     256(a6), a0             ; the text, just after the basepage
-    move.l  a0, d6                  ; d6: where it is, for the fixups
-    move.l  a0, 8(a6)               ; p_tbase
-    move.l  2(a5), d1               ; the text's length
-    move.l  d1, 12(a6)
-    move.l  a0, d2
-    add.l   d1, d2
-    move.l  d2, 16(a6)              ; p_dbase
-    move.l  6(a5), d3               ; the data's length
-    move.l  d3, 20(a6)
-    add.l   d3, d2
-    move.l  d2, 24(a6)              ; p_bbase
-    move.l  10(a5), d4              ; the BSS's length
-    move.l  d4, 28(a6)
-    lea     28(a5), a1              ; the text and data, to copy
-    move.l  d1, d5
-    add.l   d3, d5
-    bra.s   .ri_copy_in
-.ri_copy:
-    move.b  (a1)+, (a0)+
-.ri_copy_in:
-    subq.l  #1, d5
-    bpl.s   .ri_copy
-    bra.s   .ri_clr_in              ; a0 is at the BSS
-.ri_clr:
-    clr.b   (a0)+
-.ri_clr_in:
-    subq.l  #1, d4
-    bpl.s   .ri_clr
-    add.l   14(a5), a1              ; past the symbols: the fixups
-    moveq   #0, d0                  ; the first, a long, a byte at a time
-    moveq   #3, d7
-.ri_first:
-    lsl.l   #8, d0
-    move.b  (a1)+, d0
-    dbf     d7, .ri_first
-    tst.l   d0
-    beq.s   pexec_go                ; nothing to relocate
-    move.l  d6, a0
-    add.l   d0, a0
-.ri_fix:
-    add.l   d6, (a0)
-.ri_next:
-    moveq   #0, d0
-    move.b  (a1)+, d0
-    beq.s   pexec_go                ; 0: the end
-    cmp.b   #1, d0
-    bne.s   .ri_step
-    lea     254(a0), a0             ; 1: on 254, nothing to fix there
-    bra.s   .ri_next
-.ri_step:
-    add.l   d0, a0
-    bra.s   .ri_fix
-.ri_done:
-    rts
-
-; Run the basepage a6 (Pexec 4), then free its environment and itself,
-; which mode 4 leaves to the caller.
-pexec_go:
-    clr.l   -(sp)
-    move.l  a6, -(sp)               ; the basepage
-    clr.l   -(sp)
-    move.w  #4, -(sp)               ; just go
-    move.w  #GEMDOS_Pexec, -(sp)
-    trap    #1
-    lea     16(sp), sp
-    move.l  44(a6), -(sp)           ; p_env
-    move.w  #GEMDOS_Mfree, -(sp)
-    trap    #1
-    addq.l  #6, sp
-    move.l  a6, -(sp)
-    move.w  #GEMDOS_Mfree, -(sp)
-    trap    #1
-    addq.l  #6, sp
-    rts
-
-rt_cmd:
-    dc.b    0, 0                    ; a command line of no characters
-    even
 
 ; -----------------------------------------------------------------------
 ; Tell the RP where the XPAD_REQ area in the RAM block is, and wait until
@@ -1818,14 +1632,6 @@ res_prev:
 res_mste:
     dc.b    0                       ; non-zero on a Mega STE (res_tick)
     even
-; exec_os while the hardware tests are to run (.uf_exit): on to
-; test_launch, in the cartridge, which doesn't move. userfw.ld links the
-; image from 0, so its labels are offsets into the cartridge.
-res_exec:
-    lea     resident_start(pc), a3
-    jmp     ROM4_BASE+test_launch
-res_exec_os:
-    dc.l    0                       ; TOS's exec_os: the shell
 res_pkt:
     dc.b    0,0,0,0
     even

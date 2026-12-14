@@ -17,7 +17,6 @@
 #include <mint/osbind.h>
 #include <stdint.h>
 
-#include "../../../../rp/src/include/selftest.h"
 #include "../../../../rp/src/include/sound.h"
 #define ADLIB_IMPLEMENTATION /* each test is one file */
 #include "../src/adlib.h"
@@ -52,9 +51,8 @@ static inline uint32_t cookie(uint32_t id) {
 /* ---- the cartridge ------------------------------------------------- */
 
 /* A Mega STE's cache keeps copies of what the cartridge said: reads come
- * back stale, and ROM3 words never reach the RP (MSTE_CACHE in userfw.s).
- * So every read of the window, and every word sent, is made in supervisor
- * mode with the cache off. */
+ * back stale (MSTE_CACHE in userfw.s). So every read of the window is
+ * made in supervisor mode with the cache off. */
 #define MSTE_CACHE (*(volatile uint8_t *)0xFFFF8E21UL)
 #define MCH_MEGASTE 0x00010010UL
 
@@ -94,94 +92,7 @@ static __attribute__((noinline, unused)) uint16_t cart(uint32_t offset) {
 /* a word of the RP's sound header */
 #define SB_HDR(i) cart(SOUND_HEADER_OFFSET + 2u * (i))
 
-/* ---- the firmware's built-in tests (selftest.h) --------------------- */
-
-/* Run by the firmware's built-in tests, every line said also goes to the
- * RP, which writes it to the SD card's test log. logStart() turns this on
- * once the cartridge is known to be there: the flag is read from it. */
-#define SELFTEST_FLAG                                                    \
-  (cart(SELFTEST_SHARED_VARIABLES + SELFTEST_FLAG_SLOT * 4 + 2) & 0xFF)
-#define SELFTEST_ACK                                                     \
-  cart(SELFTEST_SHARED_VARIABLES + SELFTEST_ACK_SLOT * 4 + 2)
-
-static int logOn, logLen;
-static uint16_t logSeq;
-static char logLine[SELFTEST_LINE_MAX + 1];
-
-/* One word to the RP: a read at its value from the middle of ROM3, as the
- * resident's res_send sends them. */
-static inline void rom3(uint16_t w) {
-  (void)*(volatile uint8_t *)(0xFB8000L + (int16_t)w);
-}
-
-/* The line so far as an APP_TEST_LOG command, sent in supervisor mode
- * with interrupts masked: the resident's hook sends the OPL's frames over
- * ROM3 from an interrupt, and one landing inside a line would garble both.
- * A Mega STE's cache is off meanwhile. The frame is built first, so
- * interrupts wait only for the sending. */
-static uint16_t logFrame[8 + SELFTEST_LINE_MAX / 2];
-
-static inline long logSendMasked(void) {
-  uint16_t n = (uint16_t)((logLen + 1) & ~1), k = 0, sum = 0, i, sr;
-
-  logFrame[k++] = 0xABCD;
-  logFrame[k++] = APP_TEST_LOG;
-  logFrame[k++] = (uint16_t)(8 + n);
-  logFrame[k++] = 0; /* the token */
-  logFrame[k++] = 0;
-  logFrame[k++] = logSeq;
-  logFrame[k++] = (uint16_t)logLen;
-  for (i = 0; i < n; i += 2)
-    logFrame[k++] = (uint16_t)((uint8_t)logLine[i] << 8 | (uint8_t)logLine[i + 1]);
-  for (i = 1; i < k; i++) sum = (uint16_t)(sum + logFrame[i]);
-  logFrame[k++] = sum;
-
-  sr = blaster_ipl7();
-  cacheOff();
-  for (i = 0; i < k; i++) rom3(logFrame[i]);
-  cacheBack();
-  blaster_iplRestore(sr);
-  return 0;
-}
-
-/* Send the line, numbered, until the RP echoes its number: up to five
- * times, 200 ms apart (selftest.h). */
-static inline void logSend(void) {
-  int tries, t;
-
-  logLine[logLen] = 0; /* the pad byte of an odd length */
-  logSeq++;
-  for (tries = 0; tries < 5 && SELFTEST_ACK != logSeq; tries++) {
-    (void)Supexec(logSendMasked);
-    for (t = 0; t < 10 && SELFTEST_ACK != logSeq; t++) Vsync();
-  }
-  logLen = 0;
-}
-
-static inline void say(const char *s) {
-  (void)Cconws(s);
-  if (!logOn) return;
-  for (; *s; s++) {
-    if (*s == '\n') logSend();
-    else if (*s != '\r' && logLen < SELFTEST_LINE_MAX) logLine[logLen++] = *s;
-  }
-}
-
-/* Lines are numbered on from the RP's last (selftest.h). On a Mega STE the
- * first says its speed and cache, which the reads here have just seen
- * (cacheOff): the built-in tests run SBTEST at two settings there. */
-static inline void logStart(void) {
-  uint8_t was;
-
-  logOn = SELFTEST_FLAG != 0;
-  logSeq = SELFTEST_ACK;
-  if (mste <= 0) return;
-  was = msteWas;
-  say("Mega STE at ");
-  say(was & 2 ? "16" : "8");
-  say(" MHz, its cache ");
-  say(was & 1 ? "on\r\n" : "off\r\n");
-}
+static inline void say(const char *s) { (void)Cconws(s); }
 
 static inline void sayDec(long v) {
   char b[12];

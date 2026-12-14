@@ -217,7 +217,7 @@ The pieces below are hard-won and non-obvious — read before touching the comma
 - `main.s` `check_commands`: `CMD_START` does `bne .no_start / bsr rom_function / bra bypass`. `rom_function` runs the installer **once** via a **PC-relative** `userfw_installed` guard — an absolute sentinel write here would bus-error. `boot_gem` is just `rts`; the cartridge runs as `CA_INIT` (header bit 27), the stack is balanced through `pre_auto`→relocation→print-loop, so `rts` returns to TOS and continues to the desktop. `main.s` also has an early CA_INIT `cmp #CMD_BOOT_GEM; beq boot_gem` so a warm ST reset (RP keeps the sentinel latched) goes straight to the desktop with the pad. `emul_start` **zeroes the sentinel before `init_romemul`** so a stale `CMD_BOOT_GEM` in SRAM can't make the first boot skip the terminal (`chandler_init` zeroes only the reserved slot, not the sentinel).
 
 ### Shared-variable byte order
-`firmware.py` packs little-endian words and the cartridge bus per-word swap cancels at the word-**value** level, so `SET_SHARED_VAR(idx, V)` makes the m68k `move.l SHARED_VARIABLES+idx*4` read back `V`. Slots used: **3** = joystick byte (LSB at `$FA201F`), **4** = connected flag (`$FA2023`), **5** = mouse packet (`$FA2024`), **6** = VBL/ETV hook flag (`$FA202B`), **7** = joystick-enabled flag (`$FA202F`, exit banner only), **8** = Xpad-enabled flag (`$FA2033`, read by the userfw cookie installer and the exit banner), **9** = run the hardware tests (`$FA2037`), **10** = the test log lines taken (low word at `$FA203A`; see "Hardware tests in the firmware"). A direct inline store must match SET_SHARED_VAR's layout: low word at `slot+2`, high word at `slot+0`.
+`firmware.py` packs little-endian words and the cartridge bus per-word swap cancels at the word-**value** level, so `SET_SHARED_VAR(idx, V)` makes the m68k `move.l SHARED_VARIABLES+idx*4` read back `V`. Slots used: **3** = joystick byte (LSB at `$FA201F`), **4** = connected flag (`$FA2023`), **5** = mouse packet (`$FA2024`), **6** = VBL/ETV hook flag (`$FA202B`), **7** = joystick-enabled flag (`$FA202F`, exit banner only), **8** = Xpad-enabled flag (`$FA2033`, read by the userfw cookie installer and the exit banner). A direct inline store must match SET_SHARED_VAR's layout: low word at `slot+2`, high word at `slot+0`.
 
 ### "No terminal on boot" — disambiguate three distinct causes (healthy UART each)
 1. **Desktop loads but broken/corrupt** (cursor jumps, unusable) → **mouse-flood**: `writeBtMouseState` must gate on `st.connected` (has regressed twice).
@@ -249,12 +249,12 @@ Publishing the hook-mode flag via a `static void writeHookMode()` **helper funct
   - The installer finds `_MCH` = `$00010010`, turns the cache off while it works, and puts the byte back at `.uf_done`. After a warm reset, a Mega STE can still have its cache on.
   - On a Mega STE it sets `res_mste`. `res_tick` then wraps every hook tick: it pushes the byte, does `bclr #0`, does the work, and puts the byte back.
   - The CPU speed is never touched. Turning the cache off empties it, so a program gets it back cold 50 times a second, a small cost.
-- **The test programs** read the window only through `cart()` (`SB_HDR`, `SELFTEST_FLAG`, `SELFTEST_ACK`), and send their log lines with the cache off. Both happen in supervisor mode.
+- **The test programs** (SBTEST, SBYM) read the window only through `cart()` (`SB_HDR`), in supervisor mode with the cache off.
 - **Not covered:** the stream output's Timer A interrupt reads the ring itself, at every sample. So `ADLIB_OUT_STREAM` on a Mega STE with its cache on would play stale samples. AUTO picks the DMA there, so only a program that asks for the stream gets it.
-- **Reproduced in a patched Hatari.** One line in `MegaSTE_Cache_Addr_Cacheable` made reads of `$FA0000-$FBFFFF` cacheable, in a local copy of EmuMD's Hatari passed to `mdfw run --hatari`; the fork itself is unchanged. The built-in tests then ran on a Mega STE under TOS 2.06.
+- **Reproduced in a patched Hatari.** One line in `MegaSTE_Cache_Addr_Cacheable` made reads of `$FA0000-$FBFFFF` cacheable, in a local copy of EmuMD's Hatari passed to `mdfw run --hatari`; the fork itself is unchanged. SBTEST then ran on a Mega STE under TOS 2.06.
   - Without `res_tick`: SBTEST at 16 MHz with the cache on gave levels of 0, and "show the notes" and "the bass drum" failed. That is the hardware's silence.
   - With it: every check passed, with one session per program.
-- **Verified on hardware.** On a Mega STE, the built-in tests' second SBTEST run, at 16 MHz with the cache on, passes every check. Before the fix, Orb was silent there.
+- **Verified on hardware.** On a Mega STE, SBTEST at 16 MHz with the cache on passes every check. Before the fix, Orb was silent there.
 
 ### Mouse speed is per injection
 `SIDEPAD_MOUSE_MAX_SPEED_VBL` and `_ETV` are pixels per injection at full deflection, so the cursor's real speed is that times the hook's rate: 50 Hz on ETV, the display's rate on VBL (50, 60 or 71 Hz). Both were tuned by hand at 20 while ETV wrongly injected at 12.5 Hz (see above). VBL stays 20 (1000 pixels a second at 50 Hz). ETV is now 5, the same 250 pixels a second it was tuned at. They are separate because they were tuned separately. Fractions of a pixel are carried from frame to frame (`mouseAxisDelta`), because at 50 Hz whole pixels alone would make the slowest speed 50 pixels a second. Retune on hardware if it feels wrong; anything timed in real seconds should use `_hz_200`, as rumble does.
@@ -301,7 +301,7 @@ Phase 1 of MD/SideBlaster: `BLASTER.PRG`, a standalone AUTO-folder TSR that make
 
 ## MD/SideBlaster OPL3 (`rp/src/sound.c`, `sbstream.c`, `rp/src/opl/`, `userfw.s`)
 
-An OPL3 (and so an OPL2, drums included) for ported games, played by the RP and heard through the DMA of an STE, Mega STE, TT or Falcon, or through the YM of any ST. Programs reach it through the `SBLA` cookie, version 4 (`struct blaster_api` in `target/atarist/blaster/src/blaster.h`), by way of `adlib.h` beside it: `adlib_init`, `adlib_open`, `adlib_write`, `adlib_outb`/`adlib_inb` (PC port numbers), `adlib_delay_us` and so on, named so a PC AdLib or Sound Blaster driver switches across in a few lines. Its comment is the porting guide. Most engines write the chip through one function of their own (id's `alOut`, Chocolate Doom's `OPL_WriteRegister`, STDL's `STDL_OplWrite`), which becomes `adlib_write`; raw port code is usually Watcom/MSC `outp`/`inp` or Borland `outportb`/`inportb`, a `#define` each. One file defines `ADLIB_IMPLEMENTATION` before including it. SBTEST, SBEXIT, SBYM and Orb all use it. SBEXIT and SBTEST pass on a real Mega STE and TT (the built-in tests), and Orb sounds right on both, the Mega STE at 16 MHz with the cache on; everything else here is verified in EmuMD only.
+An OPL3 (and so an OPL2, drums included) for ported games, played by the RP and heard through the DMA of an STE, Mega STE, TT or Falcon, or through the YM of any ST. Programs reach it through the `SBLA` cookie, version 4 (`struct blaster_api` in `target/atarist/blaster/src/blaster.h`), by way of `adlib.h` beside it: `adlib_init`, `adlib_open`, `adlib_write`, `adlib_outb`/`adlib_inb` (PC port numbers), `adlib_delay_us` and so on, named so a PC AdLib or Sound Blaster driver switches across in a few lines. Its comment is the porting guide. Most engines write the chip through one function of their own (id's `alOut`, Chocolate Doom's `OPL_WriteRegister`, STDL's `STDL_OplWrite`), which becomes `adlib_write`; raw port code is usually Watcom/MSC `outp`/`inp` or Borland `outportb`/`inportb`, a `#define` each. One file defines `ADLIB_IMPLEMENTATION` before including it. SBTEST, SBEXIT, SBYM and Orb all use it. SBEXIT and SBTEST pass on a real Mega STE and TT, and Orb sounds right on both, the Mega STE at 16 MHz with the cache on; everything else here is verified in EmuMD only.
 
 - **The chip** is DOSBox's dbopl, in Chocolate Doom's C translation as Omnispeak carries it (`rp/src/opl/`, GPL-2.0-or-later).
   - It replaced emu8950, whose fast renderer had no rhythm mode and no OPL3.
@@ -367,45 +367,15 @@ An OPL3 (and so an OPL2, drums included) for ported games, played by the RP and 
   - **Don't trust timing from a fast-forwarded EmuMD.** `mdfw run --headless` turns fast-forward on. Core 1 is a free host thread that falls behind emulated time, so writes go late, and ROM3 samples can be lost from EmuMD's 4096-entry history. Add `-- --fast-forward off` for real time. `emu/sbtest.sh` is short enough not to mind. `emu/sbymtest.sh` runs in real time: the notes are rendered only 40 ms ahead, and a fast-forwarded ST outruns them.
   - Hatari turns the DMA's start into 30 ms of DC on its output; `sbtest.py` looks past it.
 
-## Hardware tests in the firmware (`selftest.h`, `emul.c`, `userfw.s`)
+## The built-in hardware tests (removed)
 
-The firmware carries SBEXIT, SBTEST and SBYM and runs them itself, so a hardware check needs an SD card and nothing else: no floppy, no serial cable.
+For a while v2.0.1 carried SBEXIT, SBTEST and SBYM in the firmware and ran them itself when the SD card held `/SIDEBLASTER/RUNTESTS`, logging every line to `/SIDEBLASTER/TESTLOG.TXT`. That checked the Mega STE and the TT with no floppy or serial cable (results in `SIDEBLASTER-MILESTONES.md`), and they came out again once both passed. To bring them back, start from commit `cdb89ee`. What they taught, for anything that runs at boot or sends from the ST:
 
-- **To run them:**
-  - Put a file named `/SIDEBLASTER/RUNTESTS` on the SD card. Its contents don't matter.
-  - Boot. The setup screen counts down "Tests in 10s", and no pad is needed.
-  - A key cancels the countdown; ESC still runs the tests later.
-  - They run on every boot while the file is there.
-  - Each run is appended to `/SIDEBLASTER/TESTLOG.TXT`: a header line with the version, then every line the programs print. A debug build also prints them on the UART as `TEST:`.
-- **How:**
-  - On the way out, `exitToGemDesktop` copies `selftest_images.h` into the window at `$6800-$C17F`, between the OPL's ring and the framebuffer. It clears the ack (slot 10) and sets the flag (slot 9).
-  - The installer doesn't run the tests itself. It points `exec_os` (`$4FE`) at `res_exec`, and so at `test_launch`, which TOS starts after AUTO as its shell.
-  - `test_launch` is a process in user mode that owns all free memory, with its basepage at `4(sp)`:
-    1. It takes supervisor mode on a stack inside its own memory, puts `exec_os` back, and shrinks that memory to 1.25 KB.
-    2. It loads each program from the window the way TOS loads one from a disk (`run_image`): Pexec 5, copy the text and data in, clear the BSS, relocate, Pexec 4, then Mfree the environment and the basepage.
-    3. It starts the real shell as its child, the way TOS starts it: Pexec 5 with `p_tbase` set to the old `exec_os`, then Pexec 4. If the shell ever ends, so does `test_launch`.
-  - It runs SBEXIT, then SBTEST where the resident has a DMA buffer, or SBYM where it has none.
-  - A Mega STE always boots at 8 MHz without its cache. So there, SBTEST runs a second time at 16 MHz with the cache on (`$FFFF8E21` = 3), and the setting is put back afterwards. Each run starts with a "Mega STE at N MHz, its cache on/off" line.
-  - **Why not run them from CA_INIT, as the first version did:** TOS 2.06 gives every program the top of the boot stack (`$3DE8`) as its supervisor stack. So a program's interrupts overwrite everything on that stack below the top: TOS's frames that called CA_INIT, main.s's, and the installer's.
-    - When SBTEST ended, the installer returned into the hook's leftovers: 3 bombs on the Mega STE, 4 bombs or a halted CPU in EmuMD.
-    - EmuTOS gives a program a stack below its caller's, so it never showed up there, and nothing on EmuMD's STE was wrong.
-    - TOS 1.04 and 1.62 put their tops just as close (`$378A`, `$37CA`). md-devops' Runner has the same exposure, but never returns.
-  - **Before trusting a boot-time change, look at the final screenshot**, not just the console. The first EmuMD run of these tests on TOS 2.06 had bombs on the screen that the PASS lines didn't show.
-- **The log protocol** (`APP_TEST_LOG $5860`, `say` in `blaster/test/sbtest.h`):
-  - Each line is a frame holding its number, its length and its text.
-  - The RP writes a line whose number it hasn't taken yet, and always echoes the number in slot 10.
-  - The ST sends the next line only once the echo comes back. Otherwise it resends after 10 VBLs, up to five times.
-  - **Why numbered and resent:** `tprotocol_parse` starts a frame over when two of its samples are more than 10 ms apart *when it processes them*. So a frame that straddles two core 0 polls is dropped without a word, and lines went missing depending on timing.
-  - **Why at IPL 7** (`logSendMasked`, through `Supexec`): the resident's hook sends OPL frames from an interrupt. A hook tick in the middle of a log frame interleaves their ROM3 samples, and both frames are lost. Anything else the ST sends over ROM3 while the OPL is open needs the same.
-- **Build:**
-  - `target/atarist/build.sh` builds the stripped programs (`make -C target/atarist/blaster selftest`, into `blaster/dist/selftest/`).
-  - It then regenerates `rp/src/include/selftest_images.h` with `blaster/tools/selftest_blob.py`, and exits 8 if either step fails.
-  - The header is kept in the tree, as `target_firmware.h` is, so the EmuMD builds don't need to rebuild it.
-  - It is 19,972 of the window's 22,912 bytes; `_Static_assert`s in `emul.c` check that it fits. The cartridge, loader included, is 6,096 of 8,192 bytes.
-- **Verified:**
-  - In EmuMD, with `--sd` pointing at a folder that holds the trigger, on an STE (TOS 2.06 and EmuTOS), a Mega STE (TOS 2.06) and a plain ST (TOS 1.04). Every check passes, the log matches the console line for line, and each run ends at a clean desktop, the Mega STE back at 8 MHz.
-  - On a Mega STE, the version that ran from CA_INIT: every check passed at 8 MHz and at 16 MHz with the cache on, then 3 bombs.
-  - On the same Mega STE and on a TT, the `exec_os` launch: every check passed (on the Mega STE, at both speeds), and both finished at the desktop with no bombs. The first boot after flashing showed "Tests in" and then went to the desktop without running them; after a power cycle and a reflash they ran. That first boot is unexplained.
+- **Don't run a program from CA_INIT.** TOS 2.06 gives every program the top of the boot stack (`$3DE8`) as its supervisor stack, so the program's interrupts overwrite the frames that called CA_INIT, and returning there bombs (3 bombs on the Mega STE). TOS 1.04 and 1.62 put their tops just as close (`$378A`, `$37CA`). EmuTOS gives a program a stack below its caller's, so EmuMD's default never shows it. What worked: point `exec_os` (`$4FE`) at a loader, which TOS starts after AUTO as its shell, in a process of its own, and have it start the real shell (Pexec 5 with `p_tbase` = the old `exec_os`, then Pexec 4) when it's done.
+- **Look at the final screenshot** before trusting a boot-time change, not just the console. Bombs on the screen didn't show in the PASS lines.
+- **A frame from the ST can be dropped without a word.** `tprotocol_parse` starts a frame over when two of its samples are more than 10 ms apart *when it processes them*, so a frame that straddles two core 0 polls is lost. Anything that must arrive needs a number, and resending until the RP echoes it.
+- **Send at IPL 7 while the OPL is open.** The resident's hook sends OPL frames from an interrupt, and one landing inside another frame interleaves their ROM3 samples: both are lost.
+- Once, the first boot after flashing showed the countdown and went to the desktop without running them; after a power cycle and a reflash they ran. Never explained.
 
 ## Orb, an OPL3 demo (`examples/opl3demo/`)
 
@@ -459,7 +429,6 @@ The firmware carries SBEXIT, SBTEST and SBYM and runs them itself, so a hardware
 | Missing `CHARACTER_GAP_MS` build error | Re-add `#define CHARACTER_GAP_MS 700` to `rp/src/include/blink.h`. |
 | `ERROR: cartridge code is N bytes; limit is 8192` | m68k cartridge > 8 KB. Trim `main.s`/includes or move data into APP_BUFFERS / SHARED_VARIABLES instead of the cartridge image. |
 | `firmware.py` fails / build exits 6 | Trimmed cartridge image is odd-length. Pad `userfw.s` (trailing `dc.w $FFFF` outside the copied block) so it stays even. |
-| Build exits 8 | Building the stripped hardware tests (`make -C target/atarist/blaster selftest`) or `selftest_blob.py` failed; `selftest_images.h` was not regenerated. Scroll back to the first error. |
 | Final steps fail copying UF2 | Upstream compile failed — scroll back to the first error. |
 | ST shows garbage but commands work | `target_firmware.h` is stale — `stcmd make` likely failed silently. Confirm `target/atarist/dist/BOOT.BIN` timestamp matches the rest of `dist/`. |
 | Release build is noisy on UART | The CMake `if(NOT _DEBUG)` silent-release bug — see Build gotchas. |

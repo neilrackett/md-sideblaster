@@ -46,7 +46,6 @@ int main(void) {
     screenEnd();
     return 1;
   }
-  logStart();
   check(SB_HDR(SOUND_HDR_MAGIC) == SOUND_MAGIC, "the RP's sound header is there");
 
   /* SBEXIT, before us in AUTO, opened the device and ended without

@@ -142,7 +142,7 @@ pattern; it was reworked by milestones 4 and 7.
 **So far, on the Mega STE (v2.0.0-v2.0.1):**
 - **Stutter at any speed.** SBTEST passed every check, but showed a core 1 peak of 994 per mille and 20 sessions: the stream dropped and reopened. Firmware B (dbopl and `sound.c` at `-O2`, run from RAM) is the first try at a fix.
 - **Silence with the cache on**, from the cache keeping copies of cartridge reads. The resident now turns the cache off for each tick (AGENTS.md, "The Mega STE cache").
-- **Both are checked by the firmware's built-in tests** (AGENTS.md, "Hardware tests in the firmware"). Put `/SIDEBLASTER/RUNTESTS` on the SD card, boot, and read `/SIDEBLASTER/TESTLOG.TXT`. On a Mega STE, SBTEST runs at 8 MHz, then again at 16 MHz with the cache on.
+- **Both were checked by tests built into the firmware for the purpose**, taken out again once they passed (AGENTS.md, "The built-in hardware tests (removed)"). `/SIDEBLASTER/RUNTESTS` on the SD card ran them at boot and logged to `/SIDEBLASTER/TESTLOG.TXT`. On a Mega STE, SBTEST ran at 8 MHz, then again at 16 MHz with the cache on.
 - **Both fixed, by the built-in tests on firmware B** (two boots):
   - Every check passed at 8 MHz and at 16 MHz with the cache on.
   - Core 1 peaked at 496-506 per mille. Its slowest render was 49 samples a ms, against the DMA's 25: about twice what is needed, on SBTEST's music.
