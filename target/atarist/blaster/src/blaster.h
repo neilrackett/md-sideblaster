@@ -108,7 +108,8 @@ struct blaster_log {
  * Where it is heard (adlibOpenAs), the program's choice:
  *   BLASTER_OUT_DMA     the RP's OPL3 in stereo through the DMA, at
  *                       6,258, 12,517 or 25,033 Hz, the nearest to hz
- *                       (0 is 25,033). Takes the DMA until closed.
+ *                       (0 is 25,033; a Falcon, which has no 6,258,
+ *                       gets 12,517). Takes the DMA until closed.
  *   BLASTER_OUT_YM      the OPL's notes on the YM's three square waves:
  *                       the RP follows the chip's envelopes and pitches,
  *                       and the ST writes 11 YM registers a hook tick.

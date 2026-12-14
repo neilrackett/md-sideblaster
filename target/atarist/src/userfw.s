@@ -202,6 +202,8 @@ P_COOKIES           equ $5A0
 MCH_COOKIE          equ '_MCH'
 MCH_MEGASTE         equ $00010010
 MSTE_CACHE          equ $FFFF8E21   ; byte: bit 0 the cache, bit 1 16 MHz
+MCH_FALCON          equ 3           ; _MCH's high word on a Falcon, whose
+                                    ; DMA has no 6,258 Hz
 
 XPAD_BLOCK          equ $FA2300     ; the block itself, in the cartridge window
 ; xpad.inc stops at XPAD_HDR_FIXED because pointer sizes differ between
@@ -273,6 +275,13 @@ userfw:
     bmi.s   .uf_notmste
     st      (res_mste-resident_start)(a3)   ; the hook turns the cache off
 .uf_notmste:
+    move.l  #MCH_COOKIE, d2
+    bsr     find_cookie
+    beq.s   .uf_notfalcon
+    cmp.w   #MCH_FALCON, (a0)
+    bne.s   .uf_notfalcon
+    st      (res_falcon-resident_start)(a3) ; sb_openas: no 6,258 Hz
+.uf_notfalcon:
 
     tst.l   d4
     beq.s   .uf_nosb
@@ -1356,8 +1365,8 @@ sb_open:
 ; none is refused (-2), as is a second session (-1). The DMA's rate is
 ; its nearest to hz (0: 25,033); a stream's is Timer A's nearest (0: 8
 ; kHz), 2,410-19,820 Hz; a mix's is hz (0: 12,517), 2,410-25,033 Hz.
-; Returns the rate: the DMA's, the stream's, the mix's, or the notes'
-; 200 a second. A session starts with the chip reset and the first
+; Returns the rate: the DMA's (12,517 on a Falcon where 6,258 is asked
+; for), the stream's, the mix's, or the notes' 200 a second. A session starts with the chip reset and the first
 ; write's bank stated, whatever was left in the queue before. The level
 ; records (SB_LSH) and the DMA's rates are reckoned as sound.c's
 ; configure does.
@@ -1379,7 +1388,8 @@ sb_openas:
     tst.l   SB_BUF(a0)
     beq     .oa_none
     ; The nearest of the DMA's rates (0: the fastest): its mode, a buffer
-    ; of 82 ms, and a record a 512 of the chip's samples.
+    ; of 82 ms, and a record a 512 of the chip's samples. A Falcon has
+    ; no 6,258 Hz, so 12,517 there, as STDL does.
     tst.l   d1
     beq.s   .oa_d25
     cmp.l   #9388, d1
@@ -1399,6 +1409,9 @@ sb_openas:
     move.b  #4, SB_LSH(a0)
     bra     .oa_go
 .oa_d6:
+    lea     res_falcon(pc), a1
+    tst.b   (a1)
+    bne.s   .oa_d12
     move.w  #6258, d1
     move.w  #(SB_DMA_SIZE/4-1), SB_DMASK(a0)
     clr.b   SB_DMODE(a0)
@@ -1794,6 +1807,9 @@ res_prev:
     even
 res_mste:
     dc.b    0                       ; non-zero on a Mega STE (res_tick)
+    even
+res_falcon:
+    dc.b    0                       ; non-zero on a Falcon (sb_openas)
     even
 res_pkt:
     dc.b    0,0,0,0

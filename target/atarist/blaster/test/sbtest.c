@@ -229,8 +229,9 @@ int main(void) {
   }
   adlib_close();
   for (i = 0; i < 10; i++) Vsync();
-  check(adlib_open_as(ADLIB_OUT_DMA, 6000) == 6258,
-        "and at 6 kHz, 6,258 Hz");
+  check(adlib_open_as(ADLIB_OUT_DMA, 6000) ==
+            ((cookie(0x5F4D4348L) >> 16) == 3 ? 12517 : 6258), /* _MCH */
+        "and at 6 kHz, 6,258 Hz (12,517 on a Falcon, which has no 6,258)");
   note(A4);
   adlib_close();
   for (i = 0; i < 10; i++) Vsync();
