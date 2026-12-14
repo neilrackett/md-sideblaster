@@ -31,7 +31,7 @@ mcopy -i "$WORK/test.st" target/atarist/blaster/dist/SBTEST.PRG ::AUTO/
 
 # emu/pads.txt connects a pad, so the terminal's countdown leaves for the
 # desktop by itself and the floppy's AUTO folder runs.
-$MDFW run --headless --no-user-config --frames 1500 --timeout 500 \
+$MDFW run --headless --no-user-config --frames 2500 --timeout 600 \
     --log "$WORK/hatari.log" --record "$WORK/sb.avi" \
     -O "pads=$PWD/emu/pads.txt" -- --disk-a "$WORK/test.st" --conout 2 \
     > "$WORK/out.txt" 2>&1 || { tail -40 "$WORK/out.txt"; exit 1; }

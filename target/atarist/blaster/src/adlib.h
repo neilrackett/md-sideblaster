@@ -40,8 +40,16 @@
  *     that far apart, about 120 ms later. A driver that keeps no time
  *     still plays, its writes grouped to the resident's 20 ms ticks.
  *
+ *  5. Where the program has a mixer of its own (an STE game's sound
+ *     effects), open the OPL with adlib_open_as(ADLIB_OUT_MIX, rate) at
+ *     the mixer's rate and have the mixer add adlib_read(buf, frames)'s
+ *     bytes in as one more voice. The music then shares the program's
+ *     output, at its rate, rather than taking the DMA from it.
+ *
  * AdLib detection works as on a PC. Every function but adlib_init only
- * touches RAM, so it may be called from user mode or an interrupt.
+ * touches RAM, so it may be called from user mode or an interrupt;
+ * adlib_read also reads the cartridge, and wants supervisor mode on a
+ * Mega STE.
  * Arguments are widened here, so a program built with -mshort can call
  * these as they are. blaster.h has the rest: the outputs, the levels.
  */
@@ -55,9 +63,10 @@
 
 /* Where the OPL is heard (adlib_open_as; blaster.h has more on each). */
 #define ADLIB_OUT_AUTO BLASTER_OUT_AUTO     /* the DMA if any, else notes */
-#define ADLIB_OUT_DMA BLASTER_OUT_DMA       /* the OPL3, 25 kHz stereo */
+#define ADLIB_OUT_DMA BLASTER_OUT_DMA       /* the OPL3, stereo, DMA rates */
 #define ADLIB_OUT_YM BLASTER_OUT_YM         /* the YM: its notes, near free */
 #define ADLIB_OUT_STREAM BLASTER_OUT_STREAM /* the YM: samples, at hz */
+#define ADLIB_OUT_MIX BLASTER_OUT_MIX       /* mono, for the program's mixer */
 
 /* The cookie's table, or 0 before adlib_init or where there is no OPL. */
 extern const struct blaster_api *adlib_api;
@@ -69,11 +78,15 @@ int adlib_init(void);
 static inline long adlib_open(void) { return adlib_api->adlibOpen(); }
 
 /* The rate played at (notes: 200 sets a second), -1 already open, -2
- * that output is not here. Before version 4 there is only AUTO. */
+ * that output is not here. */
 static inline long adlib_open_as(int out, long hz) {
-  if (adlib_api->version >= 4) return adlib_api->adlibOpenAs(out, hz);
-  if (out != ADLIB_OUT_AUTO) return -2;
-  return adlib_api->adlibOpen() == 0 ? 25033 : -1;
+  return adlib_api->adlibOpenAs(out, hz);
+}
+
+/* ADLIB_OUT_MIX: the next frames, signed bytes, into dst. How many were
+ * the OPL's; the rest are silence. */
+static inline long adlib_read(void *dst, long frames) {
+  return adlib_api->adlibRead(dst, frames);
 }
 
 static inline void adlib_close(void) { adlib_api->adlibClose(); }
@@ -111,7 +124,7 @@ static long adlibFind(void) {
 
   for (; c && c[0]; c += 2) {
     const struct blaster_api *a = (const struct blaster_api *)c[1];
-    if (c[0] == BLASTER_ID && a->version >= 3 &&
+    if (c[0] == BLASTER_ID && a->version >= 5 &&
         (a->flags & BLASTER_FLAG_OPL2)) {
       adlib_api = a;
       break;

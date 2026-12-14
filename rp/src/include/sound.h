@@ -43,18 +43,20 @@
 #define SOUND_HDR_SLOWEST 10 /* the lowest SOUND_HDR_SPEED so far */
 #define SOUND_HDR_GAP 11    /* longest between two reads of ROM3, in ms */
 #define SOUND_MAGIC 0x5342  /* 'SB' */
-#define SOUND_VERSION 2
+#define SOUND_VERSION 3
 
 /* How the sound reaches the ST, which the resident says in every frame.
  * A program picks it (adlibOpenAs); adlibOpen gives DMA where there is
  * DMA and notes where there is not. The chip always runs at SOUND_RATE:
  * setting it up for another rate is far too slow to do when a session
- * opens.
+ * opens. An output at a lower rate takes a frame every SOUND_RATE / hz
+ * samples, low-passed first (sound.c's lowpass), so what the rate cannot
+ * carry does not fold back down as noise.
  *
- * DMA: stereo, 8-bit signed, at the STE's 25,033 Hz: a ring frame is two
- * bytes, left then right, which the resident copies into the RAM buffer
- * its DMA loops over. An OPL2 (the OPL3's NEW bit clear) plays the same
- * on both. Stream time is in samples.
+ * DMA: stereo, 8-bit signed, at the DMA rate nearest the program's
+ * (6,258, 12,517 or 25,033 Hz; 0 is 25,033): a ring frame is two bytes,
+ * left then right, which the resident copies into the RAM buffer its DMA
+ * loops over. An OPL2 (the OPL3's NEW bit clear) plays the same on both.
  *
  * YM: notes. SOUND_YM_HZ times a second the chip's state becomes a YM
  * register set (ymconv.h): a ring frame is the YM's registers 0-10 and
@@ -62,17 +64,23 @@
  * _hz_200's now. Almost free on the ST.
  *
  * STREAM: samples through the YM, at the rate the program asked for,
- * which is Timer A's: the mix low-passed for it (sound.c's lowpass) and
- * sampled at it. A ring frame is three longs, $08 0 a 0, $09 0 b 0 and
- * $0A 0 c 0, and four spare bytes: a Timer A interrupt on the ST writes
- * each long to $FF8800, a register select and its value, three YM
- * volumes that sum to the sample (BLASTER's table, ymtab.h).
+ * which is Timer A's. A ring frame is three longs, $08 0 a 0, $09 0 b 0
+ * and $0A 0 c 0, and four spare bytes: a Timer A interrupt on the ST
+ * writes each long to $FF8800, a register select and its value, three
+ * YM volumes that sum to the sample (BLASTER's table, ymtab.h).
+ *
+ * MIX: mono, 8-bit signed, at the program's rate (SOUND_MIX_MIN up to
+ * SOUND_RATE; 0 is SOUND_MIX_DEF), for a program to mix with its own
+ * sound: a ring frame is one byte, which the program's mixer reads with
+ * adlibRead. How far it has read is what paces the RP, and is taken as
+ * what is being heard. A byte's ST offset k is the RP's byte k ^ 1.
  *
  * Whatever the output, stream time is in samples at SOUND_RATE. */
 #define SOUND_OUT_DMA 1
 #define SOUND_OUT_YM 2
 #define SOUND_OUT_STREAM 3
-#define SOUND_RATE 25033u /* the chip's, and the DMA's */
+#define SOUND_OUT_MIX 4
+#define SOUND_RATE 25033u /* the chip's, and the DMA's fastest */
 #define SOUND_FRAME_BYTES 2u
 #define SOUND_YM_HZ 200u /* _hz_200's */
 #define SOUND_YM_FRAME_BYTES 16u
@@ -80,9 +88,17 @@
 #define SOUND_STREAM_FRAME_BYTES 16u
 #define SOUND_STREAM_MIN 2410u  /* Timer A at /4, data 255 */
 #define SOUND_STREAM_MAX 19820u /* data 31 */
+#define SOUND_MIX_MIN 2410u
+#define SOUND_MIX_DEF 12517u
+/* A mixer's reads reach the RP once a hook tick (20 ms), and it may read
+ * a block of 20 ms or more at once, so the lead covers both, and then
+ * some. */
+#define SOUND_MIX_LEAD_MS 60u
 
-/* What is playing, for visualisers: one record per SOUND_BLOCK_FRAMES of
- * the ring, written when the block is rendered. The ST picks the one for
+/* What is playing, for visualisers: one record per block of the ring (a
+ * power of 2 of bytes, 10-26 ms of sound; SOUND_BLOCK_FRAMES at 25,033
+ * Hz DMA, and sound.c's configure has the rest), written when the block
+ * is rendered. The ST picks the one for
  * the frame being heard, so a picture can follow the sound exactly
  * despite the latency. A record is SOUND_LEVEL_SIZE bytes, laid out as
  * struct blaster_levels after its seq (target/atarist/blaster/src/
@@ -92,8 +108,10 @@
 #define SOUND_LEVEL_RECORDS \
   (SOUND_RING_SIZE / (SOUND_BLOCK_FRAMES * SOUND_FRAME_BYTES))
 
-/* What the ST's DMA buffer holds (userfw.s SB_DMA_SIZE) and how far core
- * 1 renders ahead of the ST's read offset. A write is played
+/* What the ST's DMA buffer holds at 25,033 Hz (userfw.s SB_DMA_SIZE) and
+ * how far core 1 renders ahead of the ST's read offset; both are halved
+ * at 12,517 Hz and quartered at 6,258, so the time is the same at every
+ * rate. A write is played
  * SOUND_LATENCY frames after the program made it: the buffer, the lead
  * and 768 frames (31 ms) of slack, because a write reaches the RP up to
  * a hook tick after it was made, and a program ticking from the VBL

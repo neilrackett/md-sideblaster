@@ -7,7 +7,9 @@
  * File: sbtest.c
  * Description: MD/SideBlaster's OPL, from the ST: detection, the timed
  * register stream, the OPL3's second bank and stereo, rhythm mode, the
- * visualiser levels, and a program that ends without closing.
+ * visualiser levels, a program that ends without closing, the DMA's
+ * lower rates, the mix output read by a mixer of the program's own, and
+ * what each output costs.
  *
  * For an STE, Mega STE, TT or Falcon with the Multi-device running
  * MD/SideBlaster: run it from AUTO, after SBEXIT.PRG if that is there.
@@ -19,6 +21,11 @@
  *          a bar of drums in rhythm mode (bass, snare, hi-hat), 1 s
  *          OPL3: A4 on the left only, 0.5 s, then E5 (659 Hz) on the
  *          right only, 0.5 s; 0.3 s of silence
+ *   then   A4 through the DMA at 12,517 Hz, 0.5 s; 0.3 s of silence
+ *          A4 through the DMA at 6,258 Hz, 0.5 s; 0.3 s of silence
+ *          E5 through the mix, which this program plays through the
+ *          DMA, mono at 12,517 Hz, 0.5 s; 0.3 s of silence
+ *   then   silence while what each output costs is measured
  *
  * Each step is timed with adlibDelay, a VBL (20 ms) at a time, as a
  * music driver would.
@@ -26,7 +33,8 @@
 
 #include "sbtest.h"
 
-#define DMA_CTRL (*(volatile uint8_t *)0xFFFF8901UL)
+#define DMA_REG(a) (*(volatile uint8_t *)(0xFFFF8900UL + (a)))
+#define DMA_CTRL DMA_REG(0x01)
 
 static uint8_t dmaCtrl;
 
@@ -35,13 +43,94 @@ static long readDma(void) {
   return 0;
 }
 
+/* ---- a mixer of the program's own, for the mix output --------------- */
+
+/* As a game with sound effects has: a mono DMA buffer at 12,517 Hz,
+ * refilled from the VBL with what the DMA has played. Its only voice is
+ * the OPL, read with adlib_read. */
+#define MIX_HZ 12517
+#define MIX_BUF 1024 /* 82 ms */
+static int16_t mixWords[MIX_BUF / 2]; /* even, for the DMA */
+#define mixBuf ((int8_t *)mixWords)
+static uint16_t mixW;
+static long mixGot, mixAsked;
+static void (**mixSlot)(void);
+
+static void mixPump(void) {
+  uint8_t h, m, l;
+  uint16_t play, room;
+
+  do {
+    h = DMA_REG(0x09);
+    m = DMA_REG(0x0B);
+    l = DMA_REG(0x0D);
+  } while (m != DMA_REG(0x0B) || h != DMA_REG(0x09));
+  play = (uint16_t)((((uint32_t)h << 16 | (uint32_t)m << 8 | l) -
+                     (uint32_t)mixBuf) &
+                    (MIX_BUF - 1));
+  room = (uint16_t)((play - mixW - 2) & (MIX_BUF - 2));
+  while (room) {
+    uint16_t n = room < MIX_BUF - mixW ? room : (uint16_t)(MIX_BUF - mixW);
+    mixGot += adlib_read(mixBuf + mixW, n);
+    mixAsked += n;
+    mixW = (uint16_t)((mixW + n) & (MIX_BUF - 1));
+    room = (uint16_t)(room - n);
+  }
+}
+
+static void dmaAddr(int reg, uint32_t a) {
+  DMA_REG(reg) = (uint8_t)(a >> 16);
+  DMA_REG(reg + 2) = (uint8_t)(a >> 8);
+  DMA_REG(reg + 4) = (uint8_t)a;
+}
+
+/* Start: silence in the buffer, the DMA looping over it, the pump in a
+ * free _vblqueue slot. In supervisor mode. */
+static long mixStart(void) {
+  void (**q)(void) = *(void (***)(void))0x456;
+  int n = *(volatile int16_t *)0x454, i;
+
+  for (i = 0; i < MIX_BUF; i++) mixBuf[i] = 0;
+  mixW = 0;
+  DMA_CTRL = 0;
+  dmaAddr(0x03, (uint32_t)mixBuf);
+  dmaAddr(0x0F, (uint32_t)mixBuf + MIX_BUF);
+  DMA_REG(0x21) = 0x81; /* mono, 12,517 Hz */
+  DMA_CTRL = 3;
+  for (i = 0; i < n; i++) {
+    if (!q[i]) {
+      mixSlot = &q[i];
+      *mixSlot = mixPump;
+      break;
+    }
+  }
+  return 0;
+}
+
+static long mixStop(void) {
+  if (mixSlot) *mixSlot = 0;
+  mixSlot = 0;
+  DMA_CTRL = 0;
+  return 0;
+}
+
+/* A note for 0.5 s through the session just opened, then 0.3 s of rest. */
+static void note(int which) {
+  sine(0, 0);
+  w(0xC0, 0x00);
+  keyOn(0, 0, which);
+  ticks(25);
+  keyOff(0, 0, which);
+  ticks(15);
+}
+
 int main(void) {
   long s1, s2;
   int i;
 
   screenStart();
   if (!adlib_init() || !(adlib_api->flags & BLASTER_FLAG_OPL3)) {
-    say("SBTEST: no MD/SideBlaster OPL3 (SBLA version 3)\r\n");
+    say("SBTEST: no MD/SideBlaster OPL3 (SBLA version 5)\r\n");
     say("SBTEST-DONE 1\r\n");
     screenEnd();
     return 1;
@@ -127,6 +216,77 @@ int main(void) {
   adlib_close();
   sayRp("SBTEST");
   check(SB_HDR(SOUND_HDR_LATE) < 4, "no write was played after its time");
+
+  /* The DMA's lower rates */
+  check(adlib_open_as(ADLIB_OUT_DMA, 12000) == 12517,
+        "the DMA at 12 kHz plays at 12,517 Hz");
+  note(A4);
+  {
+    static int8_t buf[16];
+    for (i = 0; i < 16; i++) buf[i] = 1;
+    check(adlib_read(buf, 16) == 0 && buf[0] == 0 && buf[15] == 0,
+          "adlib_read gives silence for the DMA output");
+  }
+  adlib_close();
+  for (i = 0; i < 10; i++) Vsync();
+  check(adlib_open_as(ADLIB_OUT_DMA, 6000) == 6258,
+        "and at 6 kHz, 6,258 Hz");
+  note(A4);
+  adlib_close();
+  for (i = 0; i < 10; i++) Vsync();
+
+  /* The mix, through our own mixer */
+  check(adlib_open_as(ADLIB_OUT_MIX, MIX_HZ) == MIX_HZ,
+        "the mix opens at the mixer's rate");
+  for (i = 0; i < 5; i++) Vsync(); /* the session under way */
+  (void)Supexec(mixStart);
+  check(mixSlot != 0, "a VBL slot for the mixer");
+  note(E5);
+  (void)Supexec(mixStop);
+  adlib_close();
+  say("SBTEST: the mixer read ");
+  sayDec(mixAsked);
+  say(" frames, ");
+  sayDec(mixGot);
+  say(" of them the OPL's\r\n");
+  /* all but the start's: the buffer is filled at once, the RP 60 ms
+   * ahead */
+  check(mixAsked > MIX_HZ / 2 && mixGot > mixAsked * 8 / 10,
+        "adlib_read keeps up with the mixer");
+
+  /* What each output costs: for the DMA, the hook copying what the DMA
+   * has played from the RP's ring into RAM; for the mix, the hook and
+   * our mixer's reads. Silent: the copies are the same whatever they
+   * hold. */
+  {
+    static const long rates[3] = {25033, 12517, 6258};
+    static const char *const names[3] = {"the DMA output at 25 kHz",
+                                         "the DMA output at 12.5 kHz",
+                                         "the DMA output at 6.25 kHz"};
+    long idle = bench(), busy;
+
+    say("SBTEST: idle, ");
+    sayDec(idle);
+    say(" loops in a second\r\n");
+    for (i = 0; i < 3; i++) {
+      int j;
+      if (adlib_open_as(ADLIB_OUT_DMA, rates[i]) < 0) continue;
+      for (j = 0; j < 10; j++) Vsync(); /* the DMA under way */
+      busy = bench();
+      adlib_close();
+      sayCost("SBTEST", names[i], idle, busy);
+      for (j = 0; j < 5; j++) Vsync();
+    }
+    if (adlib_open_as(ADLIB_OUT_MIX, MIX_HZ) == MIX_HZ) {
+      (void)Supexec(mixStart);
+      for (i = 0; i < 10; i++) Vsync();
+      busy = bench();
+      (void)Supexec(mixStop);
+      adlib_close();
+      sayCost("SBTEST", "the mix at 12.5 kHz, read from the VBL", idle,
+              busy);
+    }
+  }
 
   say("SBTEST-DONE ");
   sayDec(failures);

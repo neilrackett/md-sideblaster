@@ -6,7 +6,7 @@
 /**
  * File: sbtest.h
  * Description: What SBTEST.PRG and SBYM.PRG share: PASS and FAIL lines,
- * cookies, the levels watched while playing, and the notes and drums
+ * cookies, what playing costs the CPU, the levels watched while playing, and the notes and drums
  * they both play, timed with adlibDelay a VBL at a time, as
  * emu/sbtest.py and emu/sbymtest.py expect them. Functions are static
  * inline, so a program that leaves one out is not warned about it.
@@ -168,6 +168,47 @@ static inline void screenEnd(void) {
   if (oldRez < 0) return;
   (void)Setscreen(-1L, -1L, oldRez);
   (void)Setcolor(3, oldColour3);
+}
+
+#define FRCLOCK (*(volatile uint32_t *)0x466)
+
+/* ---- what is left to a program -------------------------------------- */
+
+static long benchVbls, benchCount;
+
+/* Count round a loop for benchVbls VBLs, from the start of one. In
+ * supervisor mode, for _frclock; interrupts run as they would. */
+static inline long benchLoop(void) {
+  uint32_t t = FRCLOCK, end;
+  long n = 0;
+
+  while (FRCLOCK == t)
+    ;
+  end = FRCLOCK + (uint32_t)benchVbls;
+  while (FRCLOCK != end) n++;
+  benchCount = n;
+  return 0;
+}
+
+static inline long bench(void) {
+  benchVbls = 50;
+  (void)Supexec(benchLoop);
+  return benchCount;
+}
+
+/* What playing costs, in tenths of a percent of the idle count. */
+static inline void sayCost(const char *who, const char *what, long idle,
+                           long busy) {
+  long permille = 1000 - busy * 1000 / idle;
+
+  say(who);
+  say(": ");
+  say(what);
+  say(" costs ");
+  sayDec(permille / 10);
+  say(".");
+  sayDec(permille % 10);
+  say("% of the CPU\r\n");
 }
 
 /* ---- the levels, watched while playing ----------------------------- */

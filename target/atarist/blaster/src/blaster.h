@@ -102,11 +102,13 @@ struct blaster_log {
  * Two programs publish it. This one, the DMA emulator, is version 1. The
  * Multi-device's resident (target/atarist/src/userfw.s, res_api), which
  * plays an OPL3 through the DMA of an STE, Mega STE, TT or Falcon, and
- * through the YM on any ST, is version 4, and lays it out by hand: keep
+ * through the YM on any ST, is version 5, and lays it out by hand: keep
  * the two in step.
  *
- * Where it is heard (adlibOpenAs, version 4), the program's choice:
- *   BLASTER_OUT_DMA     the RP's OPL3, 25 kHz stereo, through the DMA.
+ * Where it is heard (adlibOpenAs), the program's choice:
+ *   BLASTER_OUT_DMA     the RP's OPL3 in stereo through the DMA, at
+ *                       6,258, 12,517 or 25,033 Hz, the nearest to hz
+ *                       (0 is 25,033). Takes the DMA until closed.
  *   BLASTER_OUT_YM      the OPL's notes on the YM's three square waves:
  *                       the RP follows the chip's envelopes and pitches,
  *                       and the ST writes 11 YM registers a hook tick.
@@ -121,6 +123,14 @@ struct blaster_log {
  *                       10, 44% at 12.5. Takes Timer A until closed, not
  *                       Timer D, so the serial port (and COMpad) keep
  *                       working.
+ *   BLASTER_OUT_MIX     the RP's OPL3 as mono samples at hz (2,410-
+ *                       25,033; 0 is 12,517), for a program to mix with
+ *                       its own sound and play however it plays that:
+ *                       its mixer calls adlibRead(dst, frames) for the
+ *                       next frames, which is what paces the RP. Leaves
+ *                       the DMA and the YM alone, on any machine. The
+ *                       music is heard about 100 ms after the writes,
+ *                       plus whatever the program's own buffer holds.
  *   BLASTER_OUT_AUTO    the DMA where there is one, and the notes where
  *                       there is not.
  * adlibOpen is adlibOpenAs(BLASTER_OUT_AUTO, 0). The YM belongs to the
@@ -150,6 +160,7 @@ struct blaster_log {
 #define BLASTER_OUT_DMA 1
 #define BLASTER_OUT_YM 2
 #define BLASTER_OUT_STREAM 3
+#define BLASTER_OUT_MIX 4
 
 /* What is being heard now, for a visualiser, updated 50 times a second
  * while the device is open. Levels are 0-255 in 3/8 dB steps (16 to a
@@ -187,6 +198,11 @@ struct blaster_api {
    * -1 when already open, -2 when that output is not here (DMA on an ST
    * without it) */
   long (*adlibOpenAs)(long out, long hz);
+  /* version 5: BLASTER_OUT_MIX's next frames, signed bytes, into dst;
+   * silence where the RP has not got that far, or for any other
+   * output. Returns how many were the OPL's. In supervisor mode on a
+   * Mega STE, where it turns the cache off around the read. */
+  long (*adlibRead)(void *dst, long frames);
 };
 
 /* userfw.s lays both out by hand (API_*, res_levels), and the RP writes
@@ -198,6 +214,8 @@ BLASTER_ASSERT(BLASTER_OFFSETOF(struct blaster_api, adlibOut) == 40, api_out);
 BLASTER_ASSERT(BLASTER_OFFSETOF(struct blaster_api, levels) == 48, api_levels);
 BLASTER_ASSERT(BLASTER_OFFSETOF(struct blaster_api, adlibOpenAs) == 52,
                api_openas);
+BLASTER_ASSERT(BLASTER_OFFSETOF(struct blaster_api, adlibRead) == 56,
+               api_read);
 #endif
 BLASTER_ASSERT(BLASTER_OFFSETOF(struct blaster_levels, chan) == 8, lv_chan);
 BLASTER_ASSERT(sizeof(struct blaster_levels) == 34, lv_size);

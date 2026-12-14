@@ -204,12 +204,46 @@ ESC to the desktop, then:
 ### 5. STDL forwards OPL writes to the cookie
 
 In the sibling `atarist-stdl` repo:
-- `STDL_OplWrite` uses `SBLA` (version 3, OPL2 flag) when it's there, and
+- `STDL_OplWrite` uses `SBLA` (version 5, OPL2 flag) when it's there, and
   opens it in `STDL_OplReset`.
 - A new `STDL_OplDelay(us)` lets a port mark its ticks. Omnispeak's service
   loop (`id_sd_stdl.c`) would call it once per 140/560 Hz tick.
-- Omnispeak pins STDL v1.23.2 as a submodule, so it needs bumping to the
-  STDL with this.
+- Omnispeak pins STDL as a submodule (v1.39.0 now), so it needs bumping
+  to the STDL with this.
+
+**Started 2026-12-14, uncommitted on branch `sideblaster` of `atarist-stdl`:**
+- A first version had `STDL_OplReset` open SBLA with `adlibOpenAs(DMA)`
+  when STDL's DMA was free, and the YM cover play otherwise. That left a
+  game a choice of OPL music or its sound effects, never both. It also
+  always ran at 25 kHz, which costs 6% of an 8 MHz STE.
+- **So MD/SideBlaster changed first** (SBLA version 5, no compatibility
+  kept, since nothing is published):
+  - The DMA output plays at 6,258, 12,517 or 25,033 Hz, which cost 2.3%,
+    3.6% and 5.7% of an 8 MHz STE.
+  - A new mix output (`BLASTER_OUT_MIX`) gives mono bytes at the
+    program's rate for its own mixer to read (`adlibRead`), and leaves
+    the DMA alone.
+  - SBTEST checks both, with a mixer of its own, and passes in EmuMD
+    (`make emu-sbtest`).
+- **Then STDL**, uncommitted on the same branch:
+  - With voices open, `STDL_OplReset` opens the mix at the voice rate,
+    and the voice mixer adds it as one more voice, at `STDL_OplVolume`
+    (`Mix_VolumeMusic` sets it too).
+  - Without voices, it opens the DMA at `STDL_OplRate` (12,517 by
+    default).
+  - Voices opened or closed mid-song move it between the two. The new
+    session starts from a reset chip, so STDL keeps every register
+    written and writes them again, key-ons last.
+  - Otherwise the YM cover plays, as before.
+  - The YM outputs aren't used: the YM stays STDL's (tones, effects,
+    Keen's PC speaker in slot 9).
+  - Host tests (`test_opl`, `test_voice`) and `make ci` pass.
+  - OPLDEMO plays a hi-hat on the voices over the music. In EmuMD on
+    an STE it reports "mixed with a hi-hat", and both are heard. On a
+    plain ST it plays on the YM.
+- Still to do: commit and tag STDL (a minor bump, v1.41.0), then in
+  Omnispeak call `STDL_OplDelay` once a tick in `SD_STDL_VBL`'s burst
+  and bump the submodule.
 
 ### 6. Commander Keen 4-6 (Omnispeak) with the OPL
 

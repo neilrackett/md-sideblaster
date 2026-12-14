@@ -7,7 +7,8 @@
 # with adlibDelay, so what is checked here is that the steps come out
 # where it put them, relative to its first note: that is the stream's
 # timing, end to end. Also the pitches, the OPL2's mono and the OPL3's
-# stereo, and that SBEXIT's note stopped when SBEXIT ended.
+# stereo, that SBEXIT's note stopped when SBEXIT ended, and the notes
+# through the DMA's lower rates and through the mix.
 #
 #   emu/sbtest.py RECORDING.wav
 import sys
@@ -69,6 +70,21 @@ def main():
         db = 20 * np.log10((np.sqrt(np.mean(b ** 2)) + 1) /
                            (np.sqrt(np.mean(a ** 2)) + 1))
         check(db < -30, f"OPL3 {name} only ({db:.0f} dB on the other side)")
+
+    # Then each a note and 0.3 s of rest, both sides alike: the DMA at
+    # 12,517 Hz and at 6,258, and the mix through SBTEST's own mixer
+    t = t0 + 150 * TICK
+    for name, hz in (("the DMA at 12,517 Hz", 440), ("the DMA at 6,258 Hz", 440),
+                     ("the mix", 659)):
+        t = onset(t)
+        if t is None:
+            check(False, f"{name} is heard")
+            break
+        l, r = seg(t + 0.1, t + 0.4)
+        f = pitch(l, sr)
+        check(abs(f - hz) < hz * 0.02, f"{name}: {hz} Hz ({f:.1f})")
+        check(np.allclose(l, r, atol=2), f"{name}: the same on both sides")
+        t = quiet_from(t)
 
     print(f"SBTEST-SOUND {rec.fails}")
     return 1 if rec.fails else 0

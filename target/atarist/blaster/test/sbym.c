@@ -28,7 +28,6 @@
 
 #include "sbtest.h"
 
-#define FRCLOCK (*(volatile uint32_t *)0x466)
 
 /* 5,001 Hz: f = fnum * 49716 / 2^(20 - block) */
 #define HIGH ((7 << 10) | 824)
@@ -73,43 +72,6 @@ static long readSerial(void) {
 static long serial(void) {
   (void)Supexec(readSerial);
   return serialState;
-}
-
-/* ---- what is left to a program -------------------------------------- */
-
-static long benchVbls, benchCount;
-
-/* Count round a loop for benchVbls VBLs, from the start of one. In
- * supervisor mode, for _frclock; interrupts run as they would. */
-static long benchLoop(void) {
-  uint32_t t = FRCLOCK, end;
-  long n = 0;
-
-  while (FRCLOCK == t)
-    ;
-  end = FRCLOCK + (uint32_t)benchVbls;
-  while (FRCLOCK != end) n++;
-  benchCount = n;
-  return 0;
-}
-
-static long bench(void) {
-  benchVbls = 50;
-  (void)Supexec(benchLoop);
-  return benchCount;
-}
-
-/* What playing costs, in tenths of a percent of the idle count. */
-static void sayCost(const char *what, long idle, long busy) {
-  long permille = 1000 - busy * 1000 / idle;
-
-  say("SBYM: ");
-  say(what);
-  say(" costs ");
-  sayDec(permille / 10);
-  say(".");
-  sayDec(permille % 10);
-  say("% of the CPU\r\n");
 }
 
 int main(void) {
@@ -184,13 +146,13 @@ int main(void) {
     keyOn(0, 0, A4);
     busy = bench();
     adlib_close();
-    sayCost("notes", idle, busy);
+    sayCost("SBYM", "notes", idle, busy);
   }
   for (i = 0; i < 4; i++) {
     if (adlib_open_as(BLASTER_OUT_STREAM, rates[i]) <= 0) continue;
     busy = bench();
     adlib_close();
-    sayCost(names[i], idle, busy);
+    sayCost("SBYM", names[i], idle, busy);
   }
 
   say("SBYM-DONE ");

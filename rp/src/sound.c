@@ -18,12 +18,12 @@
  * The chip is DOSBox's dbopl, which is an OPL3 that starts as an OPL2,
  * drums and all. It renders straight at the STE's 25,033 Hz, rather than
  * at the chip's own 49,716 Hz and then down, which halves the work, and
- * writes 8-bit stereo into a ring in the cartridge window, keeping
- * SOUND_LEAD_BYTES ahead of where the ST says it has read to. The ST
- * copies from the ring into the RAM buffer its DMA plays, so the ST's
- * clock sets the pace and the two cannot drift apart.
+ * writes what the session's output wants (sound.h) into a ring in the
+ * cartridge window, keeping a lead ahead of where the ST says it has
+ * read to. The ST copies from the ring as it plays, so the ST's clock
+ * sets the pace and the two cannot drift apart.
  *
- * A frame of the ring is one 16-bit word, left << 8 | right: the
+ * A DMA frame of the ring is one 16-bit word, left << 8 | right: the
  * cartridge bus swaps the bytes of each word, so the ST sees the left
  * sample at the even address, where its DMA wants it. The visualiser
  * records are written the same way, two bytes to a word.
@@ -152,27 +152,31 @@ static struct {
   uint16_t latency;    /* samples, as sbstream.h has it */
 } o;
 
-/* STREAM: the mix low-passed before a ring frame is taken from it, so
- * what is above half the rate does not fold back down as noise: an
- * 8-pole Butterworth at 0.42 of the rate, four biquads in Q14. Averaging
- * the samples between frames left aliasing 20 dB below the music, which
- * was heard as a rustle; this is 38 dB. Samples are 13 bits (the mix >>
- * (SOUND_SHIFT - 5), clamped), which leaves the sums 4 bits short of
- * overflowing even at the clamp. */
+/* Below SOUND_RATE: the mix low-passed before a ring frame is taken from
+ * it, so what is above half the rate does not fold back down as noise:
+ * an 8-pole Butterworth at 0.42 of the rate, four biquads in Q14.
+ * Averaging the samples between frames left a stream's aliasing 20 dB
+ * below the music, which was heard as a rustle; this is 38 dB. Samples
+ * are 13 bits (the mix >> (SOUND_SHIFT - 5), clamped), which leaves the
+ * sums 4 bits short of overflowing even at the clamp. A state for each
+ * side: the mono outputs use the first. */
 #define LP_FRAC 14
 static struct {
   int32_t b0, a1, a2; /* b1 = 2 b0, b2 = b0 */
-  int32_t x1, x2, y1, y2;
 } lp[4];
+typedef struct {
+  int32_t x1, x2, y1, y2;
+} lpstate;
+static lpstate lpz[2][4];
 
-/* Set up for a stream at hz, its state cleared. Once a session, so the
+/* Set up for an output at hz, its state cleared. Once a session, so the
  * float here is no cost. */
 static void lowpassFor(uint16_t hz) {
   static const float q[4] = {0.50979558f, 0.60134489f, 0.89997622f,
                              2.56291545f};
   float k = tanf(3.14159265f * 0.42f * hz / SOUND_RATE);
   float one = (float)(1 << LP_FRAC);
-  memset(lp, 0, sizeof lp);
+  memset(lpz, 0, sizeof lpz);
   for (unsigned i = 0; i < 4; i++) {
     float n = 1.0f / (1.0f + k / q[i] + k * k);
     lp[i].b0 = (int32_t)(k * k * n * one + 0.5f);
@@ -181,29 +185,37 @@ static void lowpassFor(uint16_t hz) {
   }
 }
 
-/* One sample of the mono mix through the low-pass, in the mix's scale. */
-static int32_t lowpass(int32_t m) {
+/* One sample of one side through the low-pass, in the mix's scale. */
+static int32_t lowpass(lpstate *z, int32_t m) {
   int32_t x = m >> (SOUND_SHIFT - 5);
   if (x > 8191) x = 8191;
   if (x < -8191) x = -8191;
   for (unsigned i = 0; i < 4; i++) {
-    int32_t y = (lp[i].b0 * (x + 2 * lp[i].x1 + lp[i].x2) -
-                 lp[i].a1 * lp[i].y1 - lp[i].a2 * lp[i].y2 +
-                 (1 << (LP_FRAC - 1))) >>
+    int32_t y = (lp[i].b0 * (x + 2 * z[i].x1 + z[i].x2) - lp[i].a1 * z[i].y1 -
+                 lp[i].a2 * z[i].y2 + (1 << (LP_FRAC - 1))) >>
                 LP_FRAC; /* rounded, so the sections add no DC of their own */
-    lp[i].x2 = lp[i].x1;
-    lp[i].x1 = x;
-    lp[i].y2 = lp[i].y1;
-    lp[i].y1 = y;
+    z[i].x2 = z[i].x1;
+    z[i].x1 = x;
+    z[i].y2 = z[i].y1;
+    z[i].y1 = y;
     x = y;
   }
   return x * (1 << (SOUND_SHIFT - 5));
 }
 
+/* The largest power of 2 no more than n */
+static uint16_t pow2Below(uint32_t n) {
+  uint16_t p = 1;
+  while (p * 2u <= n) p = (uint16_t)(p * 2u);
+  return p;
+}
+
 /* A new session's output. The latencies are lead plus slack for a write
  * to reach the RP (a hook tick, and the beat of a program's own ticks
  * against it): measured for DMA (sound.h), the same reasoning for the
- * others, which have no DMA buffer between the ring and the ear. */
+ * others, which have no DMA buffer between the ring and the ear. The
+ * resident reckons the rates and the level blocks the same way
+ * (userfw.s sb_openas). */
 static void configure(uint16_t out, uint16_t hz) {
   o.asked = o.out = out;
   o.askedHz = o.hz = hz;
@@ -217,7 +229,6 @@ static void configure(uint16_t out, uint16_t hz) {
     o.hz = hz < SOUND_STREAM_MIN   ? SOUND_STREAM_MIN
            : hz > SOUND_STREAM_MAX ? SOUND_STREAM_MAX
                                    : hz;
-    lowpassFor(o.hz);
     o.frameBytes = SOUND_STREAM_FRAME_BYTES;
     o.leadBytes = (uint16_t)(o.hz * 3u / 100u * SOUND_STREAM_FRAME_BYTES);
     /* 64, 128 or 256 ring frames: 10-26 ms, inside the 30 ms lead, so
@@ -228,14 +239,28 @@ static void configure(uint16_t out, uint16_t hz) {
                                                : 256u) *
                               SOUND_STREAM_FRAME_BYTES);
     o.latency = (uint16_t)(SOUND_RATE * 75u / 1000u); /* 30 ms lead + 45 */
+  } else if (out == SOUND_OUT_MIX) {
+    o.hz = hz == 0                ? SOUND_MIX_DEF
+           : hz < SOUND_MIX_MIN   ? SOUND_MIX_MIN
+           : hz > SOUND_RATE      ? SOUND_RATE
+                                  : hz;
+    o.frameBytes = 1;
+    o.leadBytes = (uint16_t)(o.hz * SOUND_MIX_LEAD_MS / 1000u);
+    /* 10-20 ms, inside the lead, as for a stream */
+    o.blockBytes = pow2Below(o.hz / 50u);
+    o.latency = (uint16_t)(SOUND_RATE * (SOUND_MIX_LEAD_MS + 35u) / 1000u);
   } else {
+    /* the DMA's rate nearest, its buffer (on the ST) and the lead cut
+     * to match, so the time is the same at every rate */
+    unsigned div = hz == 0 || hz >= 18775u ? 1u : hz >= 9388u ? 2u : 4u;
     o.out = SOUND_OUT_DMA;
-    o.hz = SOUND_RATE;
+    o.hz = (uint16_t)(div == 1u ? SOUND_RATE : div == 2u ? 12517u : 6258u);
     o.frameBytes = SOUND_FRAME_BYTES;
-    o.leadBytes = SOUND_LEAD_BYTES;
-    o.blockBytes = SOUND_BLOCK_FRAMES * SOUND_FRAME_BYTES;
+    o.leadBytes = (uint16_t)(SOUND_LEAD_BYTES / div);
+    o.blockBytes = (uint16_t)(SOUND_BLOCK_FRAMES * SOUND_FRAME_BYTES / div);
     o.latency = SOUND_LATENCY;
   }
+  if (o.out != SOUND_OUT_YM && o.hz < SOUND_RATE) lowpassFor(o.hz);
 }
 
 /* ---- what is playing ----------------------------------------------- */
@@ -320,29 +345,33 @@ static void emit(uint32_t n) {
     for (uint32_t i = n; i-- > 0;) mix[2 * i] = mix[2 * i + 1] = mix[i];
   }
   for (uint32_t i = 0; i < n; i++) {
-    int32_t l = mix[2 * i], r = mix[2 * i + 1], y = 0;
+    int32_t l = mix[2 * i], r = mix[2 * i + 1];
     volatile uint16_t *at = ring + (writeOff & RING_MASK) / 2u;
     sblevels_add(&levels, (l + r) >> 1);
-    if (o.out == SOUND_OUT_DMA) {
-      at[0] = (uint16_t)(((uint8_t)to8(l) << 8) | (uint8_t)to8(r));
-      advance();
-      continue;
+    /* a stream and a mix are mono, as the YM's three channels sum to
+     * one sample; below the chip's rate, each side is low-passed */
+    if (o.out == SOUND_OUT_STREAM || o.out == SOUND_OUT_MIX) l = r = (l + r) >> 1;
+    if (o.out != SOUND_OUT_YM && o.hz < SOUND_RATE) {
+      l = lowpass(lpz[0], l);
+      r = o.out == SOUND_OUT_DMA ? lowpass(lpz[1], r) : l;
     }
-    /* notes and a stream: a ring frame every SOUND_RATE / hz samples */
-    if (o.out == SOUND_OUT_STREAM) y = lowpass((l + r) >> 1);
+    /* a ring frame every SOUND_RATE / hz samples */
     rs.n++;
     rs.phase += o.hz;
     if (rs.phase < SOUND_RATE) continue;
     rs.phase -= SOUND_RATE;
-    if (o.out == SOUND_OUT_YM) {
+    if (o.out == SOUND_OUT_DMA) {
+      at[0] = (uint16_t)(((uint8_t)to8(l) << 8) | (uint8_t)to8(r));
+    } else if (o.out == SOUND_OUT_MIX) {
+      ((volatile uint8_t *)ring)[(writeOff & RING_MASK) ^ 1u] = (uint8_t)to8(l);
+    } else if (o.out == SOUND_OUT_YM) {
       /* the chip as it is now: fill() ends a chunk on this sample */
       uint8_t f[SOUND_YM_FRAME_BYTES];
       memset(f, 0, sizeof f);
       ymconv_frame(&ym, &chip, f);
       put(at, f, sizeof f);
     } else {
-      /* mono, as the YM's three channels sum to one sample */
-      const uint8_t *v = ymtab_levels[(uint8_t)(to8(y) + 128)];
+      const uint8_t *v = ymtab_levels[(uint8_t)(to8(l) + 128)];
       at[0] = 0x0800u;
       at[1] = (uint16_t)(v[0] << 8);
       at[2] = 0x0900u;
