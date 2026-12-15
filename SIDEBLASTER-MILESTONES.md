@@ -49,7 +49,7 @@ Run all of these after any change:
 | --- | --- |
 | `make -C rp/test test` | the Xpad block, rumble, the OPL stream's timing and levels, and the notes (`ymconv`) (host) |
 | `make -C target/atarist/blaster/test test` | the decoder and register model host tests (154 checks) |
-| `make blaster-test` | builds BLASTER, DMATEST, SNDCLR, SBTEST, SBEXIT and SBYM, then runs the Hatari matrix |
+| `make blaster-test` | builds BLASTER, DMATEST, SNDCLR, SBTEST and SBYM, then runs the Hatari matrix |
 | `make emu-sbtest` | the OPL3 end to end in EmuMD (`emu/sbtest.sh`): detection, timing, stereo, drums, levels, exit without closing |
 | `make emu-sbymtest` | the OPL on a plain ST in EmuMD, in real time (`emu/sbymtest.sh`): notes, an 8 kHz stream, the serial port left alone, the CPU bench; `TOS=…/tos104uk.img` for a TOS with no jar |
 | `make emu-test` | pads and rumble end to end in EmuMD |
@@ -161,8 +161,6 @@ By hand: flash a debug UF2 (`SKIP_VERSION_BUMP=1 ./build.sh pico_w debug <uuid>`
 ESC to the desktop, then:
 
 1. **SBTEST.PRG:** its PASS lines, then the load and peak per mille.
-   - Run SBEXIT.PRG before it to test closing for a program that left it
-     open.
    - The load is the number that matters. EmuMD runs core 1 as a host
      thread, so it can't measure it.
 2. **OPL3DEMO.TOS (Orb):**
@@ -326,6 +324,69 @@ a Sound Blaster's FM chip plays MIDI. From the review of xrip/pico-386 on
 - The user reviews the branch, commits it and merges it. Merging to `main`
   publishes.
 - **Delete this file.**
+
+#### The hardware checklist before release
+
+Built on 2026-12-15 from `sideblaster` at `0ddadec`, in
+`build/hwtest/` (ignored by Git):
+
+- `7795c766-…-v2.0.1.uf2`: a debug build, so the UART logs.
+- `ST/`: SBTEST, SBYM, Orb (`OPL3DEMO.TOS`), ORBLV and XPADVIEW.
+  SBTEST and SBYM write what they print to `SBTEST.LOG` and `SBYM.LOG`
+  in the current folder as they end, and test a program that ends
+  without closing themselves (SBEXIT is gone).
+- `KEEN/`: Keen 4 from Omnispeak's `sideblaster` branch, built against
+  STDL's `sideblaster` (STDL v1.40.1+), with the data. EmuMD showed it
+  opening the OPL: `sound: open, output 1 at 12517 Hz`.
+
+Do every step on the Mega STE and on the TT, with the debug probe on
+the UART (115,200 baud). Watch it throughout for `sound: closed` (a
+dropped stream) and anything unexpected. Note each result here.
+
+**1. Boot and pads**
+- [ ] Flash the UF2. The terminal appears, in colour, and in mono on
+      the TT's mono monitor if you have one.
+- [ ] A pad pairs. The countdown leaves for the desktop by itself.
+- [ ] XPADVIEW shows the pad's inputs, and rumble works.
+- [ ] **The pairing keys in flash** (AGENTS.md, "Unverified risk"):
+      pair as many pads as you have, up to four. Power the ST off and
+      on. The terminal must still appear, and the pads must reconnect
+      without pairing again. Then `R`, pair them again, and power-cycle
+      once more.
+
+**2. The OPL, after the SBLA rework of 2026-12-14**
+- [ ] SBTEST: every line PASS. Keep `SBTEST.LOG`. Note core 1's peak load
+      (per mille), the slowest render (samples a ms; the DMA needs 25)
+      and the longest without reading frames. `bad frames` must be 0,
+      `sessions` 2 when it is the first thing run after power-on (its
+      child's and its own; more means the stream dropped), and `late writes` under 4, as SBTEST checks. It tests
+      the three DMA rates, and the mix with a mixer of its own, a note
+      held across the move.
+- [ ] Mega STE only: SBTEST again at 16 MHz with the cache on (set them
+      in the control panel first). The same results. Rename the first
+      `SBTEST.LOG` before, or the second run replaces it.
+- [ ] Orb plays the whole song cleanly. The Mega STE sets 16 MHz and the
+      cache itself. Then ORBLV: `late` 0, `bad` 0, `opens` 1.
+- [ ] Optional, Mega STE at 8 MHz with the cache off, and the TT: SBYM.
+      The notes and the 8 kHz stream on the YM should both be heard, with
+      PASS lines. It is meant for a plain ST, which neither machine is.
+
+**3. A real game: pads and the OPL together** (never checked yet)
+- [ ] Keen 4 from `KEEN/`: the title's FM music plays through the DMA.
+      Play a level with the pad. Movement, jumping and firing work while
+      the music plays, with no stutter, and rumble works if Keen asks
+      for it.
+- [ ] The music carries on through the sound effects.
+- [ ] Quit to the desktop. Nothing should be left playing.
+
+**4. Optional: Simon** (`atarist-simon`, branch `midi-music`, its
+`dist` with `DATA\DOSCD` and `MT_FM.IBK`)
+- [ ] `SIMON.LOG` says `music on MD/SideBlaster's OPL, in the DMA's
+      mix`. The intro's music plays under the speech and the effects.
+      Note its level against the speech: in EmuMD it is quiet.
+
+If anything fails, keep the UART log and a photo of the screen. The
+build stays unreleased until it passes.
 
 ## Later options (not milestones)
 

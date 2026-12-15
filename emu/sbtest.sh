@@ -3,9 +3,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # MD/SideBlaster's OPL in Hatari, with EmuMD (emu/emumd), from the ST's
-# side: SBEXIT.PRG opens the device and ends without closing it, then
-# SBTEST.PRG checks detection, the levels and that SBEXIT was closed for
-# it, and plays notes and drums timed with adlibDelay
+# side: SBTEST.PRG runs a child that opens the device and ends without
+# closing it, checks detection, the levels and that the child was closed
+# for it, and plays notes and drums timed with adlibDelay
 # (target/atarist/blaster/test). The machine is an STE, whose DMA plays
 # the OPL; emu/sbtest.py checks the recording. Needs stcmd, mtools,
 # ffmpeg and python3 with numpy and scipy.
@@ -26,7 +26,6 @@ mkdir -p "$WORK"
 
 mformat -i "$WORK/test.st" -f 720 -C ::
 mmd -i "$WORK/test.st" ::AUTO
-mcopy -i "$WORK/test.st" target/atarist/blaster/dist/SBEXIT.PRG ::AUTO/
 mcopy -i "$WORK/test.st" target/atarist/blaster/dist/SBTEST.PRG ::AUTO/
 
 # emu/pads.txt connects a pad, so the terminal's countdown leaves for the
@@ -36,7 +35,7 @@ $MDFW run --headless --no-user-config --frames 2500 --timeout 600 \
     -O "pads=$PWD/emu/pads.txt" -- --disk-a "$WORK/test.st" --conout 2 \
     > "$WORK/out.txt" 2>&1 || { tail -40 "$WORK/out.txt"; exit 1; }
 
-tr -d '\r' < "$WORK/out.txt" | grep -E '^(PASS|FAIL|SBTEST|SBEXIT)' | awk '!seen[$0]++'
+tr -d '\r' < "$WORK/out.txt" | grep -E '^(PASS|FAIL|SBTEST)' | awk '!seen[$0]++'
 grep -q 'SBTEST-DONE 0' "$WORK/out.txt" || { echo "sbtest: the ST's checks failed"; exit 1; }
 
 ffmpeg -loglevel error -y -i "$WORK/sb.avi" -vn -ac 2 "$WORK/sb.wav"

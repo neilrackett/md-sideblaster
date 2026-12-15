@@ -6,7 +6,8 @@
 /**
  * File: sbtest.h
  * Description: What SBTEST.PRG and SBYM.PRG share: PASS and FAIL lines,
- * cookies, what playing costs the CPU, the levels watched while playing, and the notes and drums
+ * kept in a log file as well (SB_LOG, which each defines), a program that
+ * ends without closing (runLeaver), cookies, what playing costs the CPU, the levels watched while playing, and the notes and drums
  * they both play, timed with adlibDelay a VBL at a time, as
  * emu/sbtest.py and emu/sbymtest.py expect them. Functions are static
  * inline, so a program that leaves one out is not warned about it.
@@ -14,6 +15,7 @@
 #ifndef SBTEST_H
 #define SBTEST_H
 
+#include <mint/basepage.h>
 #include <mint/osbind.h>
 #include <stdint.h>
 
@@ -92,7 +94,29 @@ static __attribute__((noinline, unused)) uint16_t cart(uint32_t offset) {
 /* a word of the RP's sound header */
 #define SB_HDR(i) cart(SOUND_HEADER_OFFSET + 2u * (i))
 
-static inline void say(const char *s) { (void)Cconws(s); }
+/* Everything said is kept, and written to SB_LOG in the current folder
+ * when the program ends (screenEnd): once, after the tests, so the disk
+ * is not touched while they are timed. */
+static char logBuf[8192];
+static unsigned logLen;
+
+static inline void say(const char *s) {
+  const char *t = s;
+
+  while (*t && logLen < sizeof(logBuf)) logBuf[logLen++] = *t++;
+  (void)Cconws(s);
+}
+
+static inline void logSave(void) {
+  long fd = Fcreate(SB_LOG, 0);
+
+  if (fd < 0) {
+    (void)Cconws("can't write " SB_LOG "\r\n");
+    return;
+  }
+  (void)Fwrite((int16_t)fd, logLen, logBuf);
+  (void)Fclose((int16_t)fd);
+}
 
 static inline void sayDec(long v) {
   char b[12];
@@ -165,12 +189,57 @@ static inline void screenStart(void) {
 }
 
 static inline void screenEnd(void) {
+  logSave();
   if (oldRez < 0) return;
   (void)Setscreen(-1L, -1L, oldRez);
   (void)Setcolor(3, oldColour3);
 }
 
 #define FRCLOCK (*(volatile uint32_t *)0x466)
+
+/* ---- a program that ends without closing ---------------------------- */
+
+/* A child process that opens the OPL, starts a note and ends without
+ * closing it, as a crashing or careless program would: a basepage over
+ * free memory (Pexec 5), its text this program's leaver(), run (Pexec 4).
+ * The resident notes the opener's parent, us, and closes the device when
+ * we run again. AUTO picks the output: the DMA where there is one, the
+ * notes on the YM otherwise. */
+static void leaver(void) {
+  int i;
+
+  if (adlib_open() >= 0) {
+    adlib_write(0x20, 0x21);
+    adlib_write(0x23, 0x21);
+    adlib_write(0x40, 0x3F);
+    adlib_write(0x43, 0x06);
+    adlib_write(0x60, 0xF0);
+    adlib_write(0x63, 0xF0);
+    adlib_write(0xA0, 0x44);
+    adlib_write(0xB0, 0x32); /* key on, about 330 Hz, and held */
+    for (i = 0; i < 25; i++) {
+      Vsync();
+      adlib_delay_us(20000);
+    }
+  }
+  Pterm0();
+}
+
+/* Run it, and say whether it ran. */
+static inline int runLeaver(void) {
+  BASEPAGE *bp = (BASEPAGE *)Pexec(5, 0L, "", 0L);
+  char *env;
+
+  if ((long)bp < 0) return 0;
+  env = bp->p_env;
+  bp->p_tbase = (char *)leaver;
+  (void)Pexec(4, 0L, (char *)bp, 0L);
+  /* Pexec 5's blocks are ours, not the child's, before TOS 1.04's mode 6:
+   * freed here, or refused where TOS freed them with the child */
+  (void)Mfree(env);
+  (void)Mfree(bp);
+  return 1;
+}
 
 /* ---- what is left to a program -------------------------------------- */
 

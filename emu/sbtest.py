@@ -2,12 +2,12 @@
 # Copyright (C) 2026 Neil Rackett
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Check the sound of SBEXIT.PRG and SBTEST.PRG (target/atarist/blaster/
+# Check the sound of SBTEST.PRG (target/atarist/blaster/
 # test), recorded from EmuMD by emu/sbtest.sh. SBTEST times every step
 # with adlibDelay, so what is checked here is that the steps come out
 # where it put them, relative to its first note: that is the stream's
 # timing, end to end. Also the pitches, the OPL2's mono and the OPL3's
-# stereo, that SBEXIT's note stopped when SBEXIT ended, and the notes
+# stereo, that its child's note stopped when the child ended, and the notes
 # through the DMA's lower rates and through the mix.
 #
 #   emu/sbtest.py RECORDING.wav
@@ -31,14 +31,14 @@ def main():
         a, b = int(t0 * sr), int(t1 * sr)
         return left[a:b], right[a:b]
 
-    # SBEXIT's note, then quiet while SBTEST detects, then its A4.
+    # The child's note, then quiet while SBTEST detects, then its A4.
     t_exit = onset(0.0, 60.0)
     if t_exit is None:
         print("FAIL no sound at all")
         return 1
     t_exit_end = quiet_from(t_exit)
     check(t_exit_end - t_exit < 1.0,
-          f"SBEXIT's note stops when it ends ({t_exit_end - t_exit:.2f} s)")
+          f"the child's note stops when it ends ({t_exit_end - t_exit:.2f} s)")
     t0 = onset(t_exit_end + 0.3)
     print(f"     SBTEST's first note at {t0:.3f} s")
 

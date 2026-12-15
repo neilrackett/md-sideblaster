@@ -36,7 +36,7 @@ def main():
         return 1
     t_exit_end = quiet_from(t_exit)
     check(t_exit_end - t_exit < 0.8,
-          f"SBEXIT's note stops when it ends ({t_exit_end - t_exit:.2f} s)")
+          f"the child's note stops when it ends ({t_exit_end - t_exit:.2f} s)")
 
     t = t_exit_end + 0.05
     for name, exact in (("notes", 1.0), ("8 kHz stream", 0.1)):

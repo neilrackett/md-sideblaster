@@ -10,10 +10,11 @@
  * through the YM from Timer A, and what each costs the ST.
  *
  * For a plain ST with the Multi-device running MD/SideBlaster: run it
- * from AUTO, after SBEXIT.PRG if that is there. It prints PASS or FAIL
- * lines and then "SBYM-DONE <failures>". What it plays, which
- * emu/sbymtest.py checks in a recording, is the same music twice, first
- * as notes, then as an 8 kHz stream:
+ * from the desktop or AUTO. It prints PASS or FAIL lines and then
+ * "SBYM-DONE <failures>", and writes them to SBYM.LOG in the current
+ * folder as it ends. What it plays, which emu/sbymtest.py checks in a
+ * recording, is a child process's note left open (runLeaver), then the
+ * same music twice, first as notes, then as an 8 kHz stream:
  *
  *   A4 (440 Hz) for 0.5 s; 0.24 s rest; E5 (659 Hz) for 0.5 s; 0.24 s
  *   rest; a bar of drums in rhythm mode, 1.04 s; 0.3 s of silence
@@ -26,6 +27,7 @@
  * 6, 8, 10 and 12.5 kHz.
  */
 
+#define SB_LOG "SBYM.LOG"
 #include "sbtest.h"
 
 
@@ -48,7 +50,7 @@ static void music(void) {
   ticks(15);
 }
 
-/* ---- the YM, as SBEXIT left it --------------------------------------- */
+/* ---- the YM, as the child left it --------------------------------------- */
 
 static int ymQuiet(void) {
   return (Giaccess(0, 8) & 0x1F) == 0 && (Giaccess(0, 9) & 0x1F) == 0 &&
@@ -93,8 +95,9 @@ int main(void) {
   check(SB_HDR(SOUND_HDR_MAGIC) == SOUND_MAGIC, "the RP's sound header is there");
   check(!(cookie(0x5F534E44L) & 2), "this ST has no DMA sound"); /* _SND */
 
-  /* SBEXIT, before us in AUTO, opened the device and ended without
-   * closing it: by now its note should be off the YM. */
+  /* A child opens the device and ends without closing it: once we run
+   * again, its note should be off the YM. */
+  check(runLeaver(), "a child process ran");
   for (i = 0; i < 10; i++) Vsync();
   check(ymQuiet(), "a program that ends without closing is closed");
 

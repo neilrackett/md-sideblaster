@@ -39,7 +39,7 @@ TEST_DEP    = $(TEST_SRC) $(SRC)/blaster.h $(SRC)/blaster_emu.h
 
 .PHONY: all clean
 all: $(DIST)/BLASTER.PRG $(DIST)/DMATEST.PRG $(DIST)/SNDCLR.PRG $(DIST)/SBTEST.PRG \
-     $(DIST)/SBEXIT.PRG $(DIST)/SBYM.PRG
+     $(DIST)/SBYM.PRG
 
 $(DIST)/BLASTER.PRG: $(TSR_DEP) | $(DIST)
 	$(CC) $(CFLAGS) $(CMINIPRE) $(TSR_SRC) $(CMINIPOST) -o $@
@@ -55,9 +55,6 @@ $(DIST)/SNDCLR.PRG: $(TEST)/sndclr.c | $(DIST)
 SB_DEP = $(TEST)/sbtest.h $(SRC)/blaster.h $(SRC)/adlib.h ../../../rp/src/include/sound.h
 $(DIST)/SBTEST.PRG: $(TEST)/sbtest.c $(SB_DEP) | $(DIST)
 	$(CC) $(CFLAGS) $(CMINIPRE) $(TEST)/sbtest.c $(CMINIPOST) -o $@
-
-$(DIST)/SBEXIT.PRG: $(TEST)/sbexit.c $(SRC)/blaster.h $(SRC)/adlib.h | $(DIST)
-	$(CC) $(CFLAGS) $(CMINIPRE) $(TEST)/sbexit.c $(CMINIPOST) -o $@
 
 # and on a plain ST, through the YM (emu/sbymtest.sh)
 $(DIST)/SBYM.PRG: $(TEST)/sbym.c $(SB_DEP) | $(DIST)

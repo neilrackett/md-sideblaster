@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # MD/SideBlaster's OPL on a plain ST, in Hatari with EmuMD (emu/emumd):
-# SBEXIT.PRG opens the device and ends without closing it, then SBYM.PRG
-# checks adlibOpenAs, plays the same music as the OPL's notes on the YM
+# SBYM.PRG runs a child that opens the device and ends without closing
+# it, checks adlibOpenAs, plays the same music as the OPL's notes on the YM
 # and as an 8 kHz stream through it, and measures what each costs the
 # CPU (target/atarist/blaster/test/sbym.c); emu/sbymtest.py checks the
 # recording. TOS= picks the TOS (default EmuMD's EmuTOS): one before 1.06,
@@ -27,7 +27,6 @@ mkdir -p "$WORK"
 
 mformat -i "$WORK/test.st" -f 720 -C ::
 mmd -i "$WORK/test.st" ::AUTO
-mcopy -i "$WORK/test.st" target/atarist/blaster/dist/SBEXIT.PRG ::AUTO/
 mcopy -i "$WORK/test.st" target/atarist/blaster/dist/SBYM.PRG ::AUTO/
 
 # emu/pads.txt connects a pad, so the terminal's countdown leaves for the
@@ -42,7 +41,7 @@ $MDFW run --headless --no-user-config --machine st ${TOS:+--tos "$TOS"} \
     --fast-forward off \
     > "$WORK/out.txt" 2>&1 || { tail -40 "$WORK/out.txt"; exit 1; }
 
-tr -d '\r' < "$WORK/out.txt" | grep -E '^(PASS|FAIL|SBYM|SBEXIT)' | awk '!seen[$0]++'
+tr -d '\r' < "$WORK/out.txt" | grep -E '^(PASS|FAIL|SBYM)' | awk '!seen[$0]++'
 grep -q 'SBYM-DONE 0' "$WORK/out.txt" || { echo "sbymtest: the ST's checks failed"; exit 1; }
 
 ffmpeg -loglevel error -y -i "$WORK/sb.avi" -vn -ac 2 "$WORK/sb.wav"

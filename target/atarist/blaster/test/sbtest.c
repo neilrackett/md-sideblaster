@@ -12,11 +12,13 @@
  * what each output costs.
  *
  * For an STE, Mega STE, TT or Falcon with the Multi-device running
- * MD/SideBlaster: run it from AUTO, after SBEXIT.PRG if that is there.
- * It prints PASS or FAIL lines and then "SBTEST-DONE <failures>". What
- * it plays, which emu/sbtest.py checks in a recording, is:
+ * MD/SideBlaster: run it from the desktop or AUTO. It prints PASS or
+ * FAIL lines and then "SBTEST-DONE <failures>", and writes them to
+ * SBTEST.LOG in the current folder as it ends. What it plays, which
+ * emu/sbtest.py checks in a recording, is:
  *
- *   0.0 s  silence while SBEXIT's leftovers are checked
+ *   0.0 s  a child process's note, about 330 Hz for 0.5 s, left open
+ *          (runLeaver); silence while the resident closes it
  *   then   A4 (440 Hz) for 0.5 s, OPL2, both sides; 0.25 s rest
  *          a bar of drums in rhythm mode (bass, snare, hi-hat), 1 s
  *          OPL3: A4 on the left only, 0.5 s, then E5 (659 Hz) on the
@@ -33,6 +35,7 @@
  * music driver would.
  */
 
+#define SB_LOG "SBTEST.LOG"
 #include "sbtest.h"
 
 #define DMA_REG(a) (*(volatile uint8_t *)(0xFFFF8900UL + (a)))
@@ -139,8 +142,9 @@ int main(void) {
   }
   check(SB_HDR(SOUND_HDR_MAGIC) == SOUND_MAGIC, "the RP's sound header is there");
 
-  /* SBEXIT, before us in AUTO, opened the device and ended without
-   * closing it: by now the DMA should be stopped. */
+  /* A child opens the device and ends without closing it: once we run
+   * again, the DMA should be stopped. */
+  check(runLeaver(), "a child process ran");
   for (i = 0; i < 10; i++) Vsync();
   (void)Supexec(readDma);
   check((dmaCtrl & 1) == 0, "a program that ends without closing is closed");
