@@ -1,7 +1,7 @@
 {
   "uuid": "<APP_UUID>",
-  "name": "MD/SideBlaster",
-  "description": "MD/SideBlaster enables you to connect up to four Bluetooth gamepads to your Atari ST, TT or Falcon. The first works as a joystick and mouse, and games that support Xpad can use all four, with every button, both analogue sticks, the triggers and rumble. For more information and games, visit <a href=\"https://neilrackett.com/atarist\">neilrackett.com</a>.",
+  "name": "MD/SideBlaster (formerly MD/Sidepad)",
+  "description": "MD/SideBlaster enables you to play OPL3 music on your Atari ST, TT or Falcon, and connect up to four Bluetooth gamepads to it, using one as a joystick and mouse, and all four with any game that supports Xpad, with every button, both analogue sticks, the triggers and rumble. For more information, visit <a href=\"https://neilrackett.com/atarist\">neilrackett.com</a>.",
   "image": "https://downloads.neilrackett.com/md-sidepad/image.webp",
   "tags": [
     "Bluetooth",
