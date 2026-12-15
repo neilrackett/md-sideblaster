@@ -327,6 +327,23 @@ a Sound Blaster's FM chip plays MIDI. From the review of xrip/pico-386 on
 
 #### The hardware checklist before release
 
+**Passed on 2026-12-15, every step, on the Mega STE and the TT**
+(SBTEST from `58b14c8`; the firmware from `0ddadec`). Two pads paired
+and survived both power cycles. Keen played with the pad over its FM
+music. Simon's music on the OPL "sounds great", under its speech.
+
+| SBTEST | core 1 peak | slowest render | sessions | late | bad |
+| --- | --- | --- | --- | --- | --- |
+| Mega STE, 8 MHz | 599 per mille | 41 samples a ms | 2 | 0 | 0 |
+| Mega STE, 16 MHz, cache on | 599 (the first run's) | 41 | 7 (2 more than run 1's 5) | 0 | 0 |
+| TT | 469 | 53 | 2 | 0 | 0 |
+
+Core 1 has less headroom than at v2.0.1 (Mega STE 496-537 and 46-49,
+TT 358 and 70), probably from the low-pass that the DMA's lower rates
+and the mix now go through, which SBTEST plays. It still renders 1.6
+(Mega STE) to 2.1 (TT) times as fast as the DMA needs. `sessions`
+counts from power-on, so only the first run after it reads 2.
+
 Built on 2026-12-15 from `sideblaster` at `0ddadec`, in
 `build/hwtest/` (ignored by Git):
 
