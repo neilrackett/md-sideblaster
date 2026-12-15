@@ -14,41 +14,9 @@ Once installed, simply pair your controller, press M if you'd like to use the ri
 
 MD/SideBlaster uses the ETV hook by default, as it's more likely to work with games, but you can switch to VBL by pressing H. Both VBL and ETV work with GEM and TOS apps.
 
-To see MD/SideBlaster working, you can use [PP's mouse and joystick tester](https://atari.8bitchip.info/astopensw.php), download [FreeNukum ST](https://github.com/neilrackett/atarist-freenukum) or try the examples below.
+To see MD/SideBlaster working, you can use [PP's mouse and joystick tester](https://atari.8bitchip.info/astopensw.php), download [FreeNukum ST](https://github.com/neilrackett/atarist-freenukum) or try [the games written for Xpad](https://github.com/neilrackett/atarist-xpad#games), which use every pad with its analogue sticks and rumble.
 
 To hear OPL3 in action, download `OPL3DEMO.TOS`.
-
-## Examples
-
-<table>
-  <tr>
-    <td><img src="desc/invaders.png" width="200" alt="Sidepad Invaders title screen"></td>
-    <td><img src="desc/invaders-game.png" width="200" alt="Sidepad Invaders gameplay"></td>
-    <td><img src="desc/sideroids.png" width="200" alt="Sideroids title screen"></td>
-  </tr>
-  <tr>
-    <td><img src="desc/breakpad.png" width="200" alt="Breakpad title screen"></td>
-    <td><img src="desc/breakpad-game.png" width="200" alt="Breakpad gameplay"></td>
-    <td><img src="desc/landingpad.png" width="200" alt="Landing Pad title screen"></td>
-  </tr>
-  <tr>
-    <td><img src="desc/sidepong.png" width="200" alt="Sidepong title screen"></td>
-    <td><img src="desc/launchpad.png" width="200" alt="Launchpad title screen"></td>
-    <td><img src="desc/sidewinder.png" width="200" alt="Sidewinder title screen"></td>
-  </tr>
-</table>
-
-We've recreated some great classic games to test your Bluetooth controller with, or just play with your regular mouse and joystick if you prefer, all available in the [examples](examples/) folder:
-
-| Name             | Description                                              | Filename                              | Mouse | Joystick |
-| ---------------- | -------------------------------------------------------- | ------------------------------------- | :---: | :------: |
-| Sidepad Invaders | Blast the descending alien hordes, Space Invaders style  | [INVADERS.TOS](examples/invaders.c)   |       |    ✓     |
-| Sideroids        | Spin, thrust and shoot the asteroids before they get you | [SIDEROID.TOS](examples/sideroids.c)  |       |    ✓     |
-| Breakpad         | Colourful Breakout-style brick basher                    | [BREAKPAD.TOS](examples/breakpad.c)   |   ✓   |    ✓     |
-| Landing Pad      | Touch down gently on the pads, Lunar Lander style        | [LANDPAD.TOS](examples/landingpad.c)  |       |    ✓     |
-| Sidepong         | Two-player Pong: mouse vs joystick, first to 11          | [SIDEPONG.TOS](examples/sidepong.c)   |   ✓   |    ✓     |
-| Launchpad        | Defend your cities, Missile Command style                | [LAUNCHPD.TOS](examples/launchpad.c)  |   ✓   |    ✓     |
-| Sidewinder       | Classic snake: eat the apples, don't bite your tail      | [SIDEWIND.TOS](examples/sidewinder.c) |       |    ✓     |
 
 ## Installation
 

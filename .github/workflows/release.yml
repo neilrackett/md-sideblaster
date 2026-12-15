@@ -25,7 +25,7 @@ permissions:
   contents: write
 
 # Two merges in quick succession would otherwise race: both force-move
-# the latest tag and clobber the same two assets, and the loser decides
+# the latest tag and clobber the same assets, and the loser decides
 # what the release ends up holding. Newest commit wins instead.
 concurrency:
   group: release
@@ -88,6 +88,12 @@ jobs:
         APP_UUID_KEY: ${{ secrets.APP_UUID_KEY }}
       run: make
 
+    - name: Build Orb, the OPL3 demo
+      # Released beside the firmware, for anyone who wants to hear the
+      # OPL3. Its generated headers are committed, so this needs no
+      # Python, only the toolkit installed above.
+      run: make examples
+
     - name: Tag the version and move latest
       run: |
         VERSION=$(tr -d '\r\n' < version.txt)
@@ -106,4 +112,5 @@ jobs:
       run: |
         VERSION=$(tr -d '\r\n' < version.txt)
         cp "dist/$UUID-$VERSION.uf2" "dist/$UUID.uf2"
-        gh release upload latest "dist/$UUID.uf2" "dist/$UUID.json" --clobber
+        gh release upload latest "dist/$UUID.uf2" "dist/$UUID.json" \
+          examples/dist/OPL3DEMO.TOS --clobber

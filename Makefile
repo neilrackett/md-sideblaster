@@ -23,7 +23,7 @@ debug:
 	@echo "Using APP_UUID_KEY: $(APP_UUID_KEY_RESOLVED)"
 	./build.sh pico_w debug "$(APP_UUID_KEY_RESOLVED)"
 
-## Build all example games and the OPL3 demo (requires
+## Build Orb, the OPL3 demo, which is all examples/ holds now (requires
 ## atarist-toolkit-docker / stcmd). The root is mounted: the demo includes
 ## the OPL's header from target/atarist/blaster.
 .PHONY: examples
