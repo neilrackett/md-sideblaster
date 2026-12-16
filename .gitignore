@@ -58,7 +58,8 @@ upload_s3.sh
 build/
 dist/
 .cache/
-.claude/
+.claude/*
+!.claude/skills/
 .DS_Store
 screenlog.*
 tmp/
