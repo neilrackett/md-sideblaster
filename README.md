@@ -18,6 +18,8 @@ To see MD/SideBlaster working, you can download [my Atari ST games](https://neil
 
 To hear OPL3 in action, download `OPL3DEMO.TOS`.
 
+Programs can send it General MIDI too, as PC games did to a Sound Blaster's MPU-401, and it plays the music on the OPL3 with [Freedoom](https://freedoom.github.io)'s instruments.
+
 ## Installation
 
 1. Download the latest files from the [releases page](https://neilrackett.com/atarist/md-sideblaster).
@@ -95,3 +97,38 @@ Think you can help? Got an idea of your own? We'd love to hear from you, so why 
 The source code of the project is licensed under the GNU General Public License v3.0. The full license is accessible in the [LICENSE](LICENSE) file.
 
 The exceptions are the two headers a program uses to reach MD/SideBlaster's OPL3, [`blaster.h`](target/atarist/blaster/src/blaster.h) and [`adlib.h`](target/atarist/blaster/src/adlib.h), which are under the BSD 2-clause licence written out in each, so a program of any licence can include them.
+
+The General MIDI instruments, [`genmidi.h`](rp/src/include/genmidi.h), are Freedoom's, used under its licence:
+
+<details>
+<summary>Freedoom's licence</summary>
+
+    Copyright (c) 2001-2024 Contributors to the Freedoom project.
+    All rights reserved.
+
+    Redistribution and use in source and binary forms, with or without
+    modification, are permitted provided that the following conditions are
+    met:
+
+     * Redistributions of source code must retain the above copyright
+       notice, this list of conditions and the following disclaimer.
+     * Redistributions in binary form must reproduce the above copyright
+       notice, this list of conditions and the following disclaimer in the
+       documentation and/or other materials provided with the distribution.
+     * Neither the name of the Freedoom project nor the names of its
+       contributors may be used to endorse or promote products derived from
+       this software without specific prior written permission.
+
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
+    IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
+    TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
+    PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER
+    OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+    EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+    PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+    PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+    LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+    NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+    SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+</details>

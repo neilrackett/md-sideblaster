@@ -7,8 +7,8 @@
 # with adlibDelay, so what is checked here is that the steps come out
 # where it put them, relative to its first note: that is the stream's
 # timing, end to end. Also the pitches, the OPL2's mono and the OPL3's
-# stereo, that its child's note stopped when the child ended, and the notes
-# through the DMA's lower rates and through the mix.
+# stereo, that its child's note stopped when the child ended, the notes
+# through the DMA's lower rates and through the mix, and General MIDI.
 #
 #   emu/sbtest.py RECORDING.wav
 import sys
@@ -30,6 +30,11 @@ def main():
     def seg(t0, t1):
         a, b = int(t0 * sr), int(t1 * sr)
         return left[a:b], right[a:b]
+
+    def below(b, a):
+        """How far b is below a, in dB."""
+        return 20 * np.log10((np.sqrt(np.mean(b ** 2)) + 1) /
+                             (np.sqrt(np.mean(a ** 2)) + 1))
 
     # The child's note, then quiet while SBTEST detects, then its A4.
     t_exit = onset(0.0, 60.0)
@@ -67,8 +72,7 @@ def main():
         a, b = (l, r)[side], (l, r)[other]
         f = pitch(a, sr)
         check(abs(f - hz) < hz * 0.02, f"OPL3 {name}: {hz} Hz ({f:.1f})")
-        db = 20 * np.log10((np.sqrt(np.mean(b ** 2)) + 1) /
-                           (np.sqrt(np.mean(a ** 2)) + 1))
+        db = below(b, a)
         check(db < -30, f"OPL3 {name} only ({db:.0f} dB on the other side)")
 
     # Then each a note and 0.3 s of rest, both sides alike: the DMA at
@@ -91,6 +95,26 @@ def main():
         f = pitch(l, sr)
         check(abs(f - hz) < hz * 0.02, f"{name}: {hz} Hz ({f:.1f})")
         check(np.allclose(l, r, atol=2), f"{name}: the same on both sides")
+
+    # MIDI, on the DMA: a square lead's A4 in the middle, then 40 ticks
+    # on the same panned hard left, then 40 more a bass drum on channel
+    # 10. Timed from where the first note starts.
+    t = onset(quiet_from(t)) if t is not None else None
+    t = rise(el > 50, t) if t is not None else None
+    if t is None:
+        check(False, "MIDI is heard")
+    else:
+        l, r = seg(t + 0.1, t + 0.4)
+        f = pitch(l, sr)
+        check(abs(f - 440) < 9, f"MIDI's A4 is 440 Hz ({f:.1f})")
+        check(np.allclose(l, r, atol=2), "MIDI's A4: the same on both sides")
+        exp = t + 40 * TICK
+        rec.on_time("MIDI's second note", rise(el > 50, exp), exp)
+        l, r = seg(exp + 0.1, exp + 0.4)
+        db = below(r, l)
+        check(db < -30, f"MIDI panned left: left only ({db:.0f} dB on the right)")
+        exp = t + 80 * TICK
+        rec.on_time("MIDI's bass drum", rise(el > 50, exp), exp)
 
     print(f"SBTEST-SOUND {rec.fails}")
     return 1 if rec.fails else 0

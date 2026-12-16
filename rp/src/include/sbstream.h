@@ -25,6 +25,9 @@
  *
  * Events, one 16-bit word each, after the frame's header words:
  *   rr vv    write vv to register rr of the current bank (rr != 0)
+ *   FF bb    the MIDI byte bb (oplmidi.h): no OPL3 register is $FF, so
+ *            sound.c takes these for MIDI, and the resident drops a
+ *            program's writes to $FF and $1FF
  *   00 01    bank 0 from here on (registers $000-$0FF)
  *   00 02    bank 1 from here on ($100-$1FF, the OPL3's second half)
  *   00 03 n  n frames pass (the next word)

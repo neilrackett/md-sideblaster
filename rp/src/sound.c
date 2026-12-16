@@ -5,7 +5,8 @@
 
 /**
  * File: sound.c
- * Description: MD/SideBlaster's OPL2 and OPL3, on core 1.
+ * Description: MD/SideBlaster's OPL2 and OPL3, on core 1, and MIDI played
+ * on it (oplmidi.h).
  *
  * Core 1 does nothing else, so core 0 (the cartridge commands and
  * Bluepad32, polled) is exactly as it was. It reads the ROM3 ring itself,
@@ -45,6 +46,7 @@
 #include "constants.h"
 #include "debug.h"
 #include "pico/multicore.h"
+#include "oplmidi.h"
 #include "pico/time.h"
 #include "sbstream.h"
 #include "ymconv.h" /* and dbopl.h, which has no guard against twice */
@@ -101,6 +103,13 @@ static Chip chip;
 static uint16_t bank; /* 0, or 0x100 while the stream writes bank 1 */
 static int32_t mix[CHUNK * 2];
 
+/* MIDI, played on the same chip (oplmidi.h): the stream's $FFxx words. */
+static oplmidi midi;
+
+static void midiWrite(uint16_t reg, uint8_t val) {
+  Chip__WriteReg(&chip, reg, val);
+}
+
 /* Everything keyed off and quiet, as a program expects to find a chip
  * it has just opened: both banks, rhythm and OPL3 mode off. Done with
  * register writes, because setting the chip up again from scratch takes
@@ -129,12 +138,15 @@ static void chipReset(void) {
 }
 
 static void apply(uint16_t w) {
-  if (w == SBSTREAM_BANK0) {
+  if (w >= 0xFF00u) {
+    oplmidi_byte(&midi, (uint8_t)w);
+  } else if (w == SBSTREAM_BANK0) {
     bank = 0;
   } else if (w == SBSTREAM_BANK1) {
     bank = 0x100;
   } else if (w == SBSTREAM_RESET) {
     chipReset();
+    oplmidi_reset(&midi);
   } else {
     Chip__WriteReg(&chip, bank | (w >> 8), (Bit8u)w);
   }
@@ -584,6 +596,7 @@ void sound_start(void) {
   DBOPL_InitTables();
   Chip__Chip(&chip);
   Chip__Setup(&chip, SOUND_RATE); /* a session's open resets it */
+  oplmidi_init(&midi, midiWrite);
 
   /* everything 0, magic too: core 1 sets it once it is reading ROM3 */
   for (unsigned i = 0; i <= SOUND_HDR_GAP; i++) h[i] = 0;

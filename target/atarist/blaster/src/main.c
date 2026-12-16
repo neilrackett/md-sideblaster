@@ -64,7 +64,7 @@ static long apiAdlibStatus(void) { return 0; }
 static struct blaster_api api = {
     BLASTER_ID,       BLASTER_API_VERSION, BLASTER_BACKEND_SW,
     BLASTER_FLAG_DMA, apiAdlibWrite,       apiAdlibStatus,
-    &blaster_stats,   &blaster_log,  0, 0, 0, 0, 0, /* no OPL */
+    &blaster_stats,   &blaster_log,  0, 0, 0, 0, 0, 0, /* no OPL, no MIDI */
 };
 
 /* Timer D data for each Rsconf baud rate code, at TOS's /4 prescale. */

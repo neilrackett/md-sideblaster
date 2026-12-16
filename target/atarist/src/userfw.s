@@ -172,7 +172,8 @@ RESVALID            equ $426
 RESVECTOR           equ $42A
 RESMAGIC            equ $31415926
 JAR_PAIRS           equ 16          ; the jar we make where TOS has none
-; The stream's control words (sbstream.h); a write is reg << 8 | value.
+; The stream's control words (sbstream.h); a write is reg << 8 | value,
+; and a MIDI byte $FF00 | byte.
 SBE_BANK0           equ 1
 SBE_BANK1           equ 2
 SBE_DELAY           equ 3           ; then a word: frames
@@ -591,6 +592,8 @@ sb_install:
     move.l  a0, API_DELAY(a1)
     lea     (res_levels-resident_start)(a3), a0
     move.l  a0, API_LEVELS(a1)
+    lea     (sb_midi-resident_start)(a3), a0
+    move.l  a0, API_MIDI(a1)
     move.l  a1, d1
     move.l  #SBLA_COOKIE, d2
     bra     install_cookie
@@ -1620,6 +1623,8 @@ sb_write:
 .sr_queue:
     tst.b   d0
     beq.s   .sr_done                ; $100: nothing there either
+    cmp.b   #$FF, d0
+    beq.s   .sr_done                ; $FF and $1FF: no registers, MIDI's
     tst.l   SB_REQ(a0)
     beq.s   .sr_done                ; not open: nowhere to play it
     movem.l d2-d3, -(sp)
@@ -1679,6 +1684,21 @@ sb_delay:
     bne.s   .dl_chunk
     movem.l (sp)+, d2-d3
 .dl_done:
+    rts
+
+; midiWrite(byte): one byte of MIDI, for the RP's General MIDI player
+; (rp/src/oplmidi.c) to play on the OPL3, timed by adlibDelay as a write
+; is. Dropped while the device is closed. Queued as a write to register
+; $FF, which no OPL3 has (sb_write drops a program's), with the byte.
+sb_midi:
+    lea     res_sb(pc), a0
+    tst.l   SB_REQ(a0)
+    beq.s   .mi_done
+    bsr     sb_flush                ; the time before it
+    move.w  #$FF00, d0
+    move.b  7(sp), d0               ; the long's low byte
+    bra     sb_push
+.mi_done:
     rts
 
 ; sb_flush: the delay held back, if any, into the queue. In: a0 =
@@ -1836,7 +1856,7 @@ res_xm:
     dc.w    0
     even
 ; The SBLA cookie's struct, struct blaster_api in
-; target/atarist/blaster/src/blaster.h at version 2: the same cookie as
+; target/atarist/blaster/src/blaster.h at version 3: the same cookie as
 ; the DMA emulator's, which on a plain ST is the one that answers. The
 ; entry points are filled in by sb_install.
 API_WRITE           equ 12
@@ -1846,16 +1866,18 @@ API_CLOSE           equ 32
 API_DELAY           equ 36
 API_READ            equ 40
 API_LEVELS          equ 44
+API_MIDI            equ 48
 res_api:
     dc.l    SBLA_COOKIE             ; magic
-    dc.w    2                       ; version
+    dc.w    3                       ; version
     dc.w    1                       ; backend: the Multi-device
-    dc.l    14                      ; flags: OPL2, OPL3, the YM
+    dc.l    30                      ; flags: OPL2, OPL3, the YM, MIDI
     dc.l    0, 0                    ; adlibWrite, adlibStatus
     dc.l    0, 0                    ; stats, log: the emulator's, not ours
     dc.l    0, 0, 0                 ; openAs, close, delay
     dc.l    0                       ; read
     dc.l    0                       ; levels
+    dc.l    0                       ; midiWrite
     even
 ; The SBLA struct's levels: seq, then the window's record for what is
 ; being heard (sblevel_record in rp/src/include/sbstream.h), copied by

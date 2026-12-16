@@ -114,14 +114,27 @@
  * without closing is closed for it. Detection works before adlibOpenAs:
  * the timer registers drive adlibStatus as an AdLib's do, and its low
  * bits read 0, as an OPL3's do. Every entry point only touches RAM, so
- * all of them may be called from user mode or from an interrupt. */
+ * all of them may be called from user mode or from an interrupt.
+ *
+ * MIDI (version BLASTER_VERSION_MIDI, BLASTER_FLAG_MIDI): midiWrite(byte)
+ * sends one byte of MIDI, as a PC program sends it to a Sound Blaster's
+ * MPU-401 in UART mode, to a General MIDI player on the RP that plays it
+ * on the same OPL3: Chocolate Doom's, with Freedoom's GENMIDI bank, 18
+ * voices, drums on channel 10. It is timed by adlibDelay, as adlibWrite
+ * is, and heard through whichever output adlibOpenAs chose, only while
+ * open. Running status is understood; real-time bytes are ignored and
+ * SysEx is skipped. The player uses every channel of the chip, so a
+ * program plays MIDI or writes the OPL, not both. A new session (an
+ * adlibOpenAs while closed) starts it with every note off. */
 #define BLASTER_VERSION_OPL 2 /* the resident's: the OPL, these calls */
+#define BLASTER_VERSION_MIDI 3 /* and midiWrite */
 #define BLASTER_BACKEND_SW 0  /* 68000 replay through the YM */
 #define BLASTER_BACKEND_MD 1  /* the Multi-device */
 #define BLASTER_FLAG_DMA 1    /* STE DMA sound is emulated */
 #define BLASTER_FLAG_OPL2 2   /* adlibWrite reaches an OPL2 */
 #define BLASTER_FLAG_OPL3 4   /* and it is an OPL3: registers $100-$1FF */
 #define BLASTER_FLAG_YM 8     /* adlibOpenAs takes the YM outputs */
+#define BLASTER_FLAG_MIDI 16  /* midiWrite plays General MIDI on the OPL3 */
 
 #define BLASTER_OUT_AUTO 0
 #define BLASTER_OUT_DMA 1
@@ -167,6 +180,7 @@ struct blaster_api {
    * were the OPL's. */
   long (*adlibRead)(void *dst, long frames);
   const struct blaster_levels *levels;
+  void (*midiWrite)(long byte); /* BLASTER_FLAG_MIDI's: one byte of MIDI */
 };
 
 /* userfw.s lays both out by hand (API_*, res_levels), and the RP writes
@@ -178,6 +192,8 @@ BLASTER_ASSERT(BLASTER_OFFSETOF(struct blaster_api, adlibOpenAs) == 28,
 BLASTER_ASSERT(BLASTER_OFFSETOF(struct blaster_api, adlibRead) == 40,
                api_read);
 BLASTER_ASSERT(BLASTER_OFFSETOF(struct blaster_api, levels) == 44, api_levels);
+BLASTER_ASSERT(BLASTER_OFFSETOF(struct blaster_api, midiWrite) == 48,
+               api_midi);
 #endif
 BLASTER_ASSERT(BLASTER_OFFSETOF(struct blaster_levels, chan) == 8, lv_chan);
 BLASTER_ASSERT(sizeof(struct blaster_levels) == 34, lv_size);

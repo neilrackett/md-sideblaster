@@ -8,8 +8,8 @@
  * Description: MD/SideBlaster's OPL, from the ST: detection, the timed
  * register stream, the OPL3's second bank and stereo, rhythm mode, the
  * visualiser levels, a program that ends without closing, the DMA's
- * lower rates, the mix output read by a mixer of the program's own, and
- * what each output costs.
+ * lower rates, the mix output read by a mixer of the program's own,
+ * General MIDI through the MPU-401 shim, and what each output costs.
  *
  * For an STE, Mega STE, TT or Falcon with the Multi-device running
  * MD/SideBlaster: run it from the desktop or AUTO. It prints PASS or
@@ -29,6 +29,9 @@
  *          the music moves into the mix, which this program plays
  *          through the DMA, mono at 12,517 Hz, for 0.5 s more (a gap of
  *          about 0.1 s between); 0.3 s of silence
+ *   then   MIDI on the DMA: a square lead's A4 for 0.5 s, both sides; 0.3 s
+ *          rest; A4 again panned hard left, 0.5 s; 0.3 s rest; a bass
+ *          drum on channel 10, 0.5 s; 0.3 s of silence
  *   then   silence while what each output costs is measured
  *
  * Each step is timed with adlibDelay, a VBL (20 ms) at a time, as a
@@ -118,6 +121,14 @@ static long mixStop(void) {
   DMA_CTRL = 0;
   return 0;
 }
+
+/* A MIDI message to the MPU-401's data port. */
+static void mpuSend(const uint8_t *b, int n) {
+  while (n-- > 0) mpu401_outb(0x330, *b++);
+}
+#define MPU(...)                                    \
+  mpuSend((const uint8_t[]){__VA_ARGS__},           \
+          sizeof((const uint8_t[]){__VA_ARGS__}))
 
 /* A note for 0.5 s through the session just opened, then 0.3 s of rest. */
 static void note(int which) {
@@ -268,6 +279,33 @@ int main(void) {
    * renders the first of the mix */
   check(mixAsked > MIX_HZ / 2 && mixGot > mixAsked * 7 / 10,
         "adlib_read keeps up with the mixer");
+
+  /* General MIDI, as a PC game's driver sends it to an MPU-401: the
+   * reset and UART mode commands, each acknowledged, then the bytes */
+  check(adlib_has_midi(), "the resident plays MIDI");
+  mpu401_outb(0x331, 0xFF);
+  s1 = mpu401_inb(0x331);
+  s2 = mpu401_inb(0x330);
+  mpu401_outb(0x331, 0x3F);
+  check((s1 & 0xC0) == 0 && s2 == 0xFE && mpu401_inb(0x330) == 0xFE &&
+            (mpu401_inb(0x331) & 0xC0) == 0x80,
+        "MPU-401 detection finds it");
+  if (adlib_has_midi() && adlib_open() >= 0) {
+    MPU(0xC0, 80); /* a square lead: it starts and stops at once */
+    MPU(0x90, 69, 100); /* A4 */
+    ticks(25);
+    MPU(69, 0); /* running status, velocity 0: off */
+    ticks(15);
+    MPU(0xB0, 10, 0, 0x90, 69, 100); /* pan hard left, A4 */
+    ticks(25);
+    MPU(0x80, 69, 0);
+    ticks(15);
+    MPU(0x99, 36, 127); /* a bass drum, channel 10 */
+    ticks(25);
+    MPU(0x89, 36, 0);
+    ticks(15);
+    adlib_close();
+  }
 
   /* What each output costs: for the DMA, the hook copying what the DMA
    * has played from the RP's ring into RAM; for the mix, the hook and

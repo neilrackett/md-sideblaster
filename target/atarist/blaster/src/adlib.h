@@ -75,6 +75,21 @@
  *     without a break, so a program can start on the DMA and move into
  *     its mixer once that is running.
  *
+ *  6. General MIDI, where a PC game sends it to a Sound Blaster's
+ *     MPU-401: if adlib_has_midi(), open as above, then midi_write(b)
+ *     each byte its driver would have sent the MPU's data port, with
+ *     adlib_delay_us between them as time passes (step 4). The RP plays
+ *     it on the OPL3 as a Sound Blaster's FM chip would (blaster.h). A
+ *     driver that does its own port I/O in UART mode can call
+ *     mpu401_outb and mpu401_inb with $330 and $331 instead: they
+ *     acknowledge the reset and UART commands and are always ready, so
+ *     detection passes. Beside an AdLib's ports, for instance:
+ *
+ *         #define outp(port, val) ((((port) & ~1) == 0x330) ? \
+ *             mpu401_outb(port, val) : adlib_outb(port, val))
+ *
+ *     MIDI and the OPL share the chip: use one or the other.
+ *
  * AdLib detection works as on a PC. Every function but adlib_init only
  * touches RAM, so it may be called from user mode or an interrupt.
  * Arguments are widened here, so a program built with -mshort can call
@@ -153,11 +168,40 @@ static inline const struct blaster_levels *adlib_levels(void) {
   return adlib_api->levels;
 }
 
+/* 1 when midi_write plays (a resident with MIDI), 0 when not. */
+static inline int adlib_has_midi(void) {
+  return adlib_api && (adlib_api->flags & BLASTER_FLAG_MIDI) != 0;
+}
+
+/* One byte of MIDI, played on the OPL3 at the program's time, while open
+ * (blaster.h). */
+static inline void midi_write(int b) { adlib_api->midiWrite((long)(b & 0xFF)); }
+
+/* An MPU-401 in UART mode: the odd port ($331) takes commands, each
+ * acknowledged ($FE, read from the even port), and reads as the status
+ * (bit 7 clear: a byte to read; bit 6 clear: ready to write); the even
+ * port ($330) takes MIDI. */
+extern int mpu401_ack;
+
+static inline void mpu401_outb(int port, int val) {
+  if (port & 1)
+    mpu401_ack = 1;
+  else
+    midi_write(val);
+}
+
+static inline int mpu401_inb(int port) {
+  if (port & 1) return mpu401_ack ? 0x3F : 0xBF;
+  mpu401_ack = 0;
+  return 0xFE;
+}
+
 #ifdef ADLIB_IMPLEMENTATION
 #include <mint/osbind.h>
 
 const struct blaster_api *adlib_api;
 int adlib_latch;
+int mpu401_ack;
 
 /* The first SBLA with an OPL: the DMA emulator, BLASTER.PRG, publishes
  * one without (version 1). In supervisor mode, for the jar. */
