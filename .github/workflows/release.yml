@@ -97,13 +97,16 @@ jobs:
     - name: Tag the version and move latest
       run: |
         VERSION=$(tr -d '\r\n' < version.txt)
-        if git rev-parse -q --verify "refs/tags/$VERSION" >/dev/null; then
+        # Asked of the remote: checkout fetches no tags, so a local check
+        # never finds one and a re-release died pushing a duplicate.
+        git tag -f latest
+        if git ls-remote --exit-code --tags origin "refs/tags/$VERSION" >/dev/null; then
           echo "Tag $VERSION already exists; leaving it where it is."
+          git push origin +refs/tags/latest
         else
           git tag "$VERSION"
+          git push origin "refs/tags/$VERSION" +refs/tags/latest
         fi
-        git tag -f latest
-        git push origin "refs/tags/$VERSION" +refs/tags/latest
 
     - name: Replace the binaries on the latest release
       env:
