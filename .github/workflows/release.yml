@@ -80,18 +80,6 @@ jobs:
       # default to :latest.
       run: curl -sL https://github.com/sidecartridge/atarist-toolkit-docker/releases/latest/download/install_atarist_toolkit_docker.sh | bash
 
-    - name: Make sure the toolkit image is there
-      # Docker Hub rate-limits anonymous pulls from GitHub's runners (a
-      # 429 from its token endpoint: v2.1.0's release failed three times
-      # on it), and the installer carries on without the image, so the
-      # build then fails. Google's mirror of Docker Hub serves the same
-      # image, and stcmd finds it under the Hub's name.
-      run: |
-        img=logronoide/atarist-toolkit-docker-x86_64:latest
-        docker image inspect "$img" > /dev/null 2>&1 && exit 0
-        docker pull "mirror.gcr.io/$img"
-        docker tag "mirror.gcr.io/$img" "$img"
-
     - name: Build
       # The Makefile skips the version bump, so this builds exactly what
       # the tree says. The app UUID comes from the APP_UUID_KEY secret;
