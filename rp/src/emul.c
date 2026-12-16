@@ -83,7 +83,7 @@
 
 // ROM3 commands from the resident m68k hook (userfw.s), for Xpad rumble.
 // The ids sit well away from the terminal's 0 (ESC) and 1 (keystroke), and
-// must match target/atarist/src/inc/sidepad_cmds.s. Both carry the usual
+// must match their equates in target/atarist/src/userfw.s. Both carry the usual
 // 4-byte random token first, sent as zero, which chandler skips.
 //
 // APP_XPAD_REQ_ADDR: one long, the m68k address of the XPAD_REQ area the
