@@ -61,7 +61,7 @@
  *
  * Two programs publish it. MD/SideBlaster's DMA sound emulator for a
  * plain ST, BLASTER.PRG, is version 1, and has no OPL. The Multi-device's
- * resident (md-sidepad's target/atarist/src/userfw.s, res_api), which
+ * resident (md-sideblaster's target/atarist/src/userfw.s, res_api), which
  * plays an OPL3 through the DMA of an STE, Mega STE, TT or Falcon,
  * through the YM on any ST, or into a program's own mixer, is version
  * BLASTER_VERSION_OPL with BLASTER_FLAG_OPL2, and lays it out by hand:

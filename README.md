@@ -14,13 +14,13 @@ Once installed, simply pair your controller, press M if you'd like to use the ri
 
 MD/SideBlaster uses the ETV hook by default, as it's more likely to work with games, but you can switch to VBL by pressing H. Both VBL and ETV work with GEM and TOS apps.
 
-To see MD/SideBlaster working, you can use [PP's mouse and joystick tester](https://atari.8bitchip.info/astopensw.php), download [FreeNukum ST](https://github.com/neilrackett/atarist-freenukum) or try [the games written for Xpad](https://github.com/neilrackett/atarist-xpad#games), which use every pad with its analogue sticks and rumble.
+To see MD/SideBlaster working, you can download [my Atari ST games](https://neilrackett.com/atarist) or try [the Xpad demo games](https://neilrackett.com/atarist/atarist-xpad), which use every pad with its analogue sticks and rumble.
 
 To hear OPL3 in action, download `OPL3DEMO.TOS`.
 
 ## Installation
 
-1. Download the latest files from the [releases page](https://github.com/neilrackett/md-sidepad/releases).
+1. Download the latest files from the [releases page](https://neilrackett.com/atarist/md-sideblaster).
 2. Copy the `.uf2` and `.json` files to the `/apps` folder of your SidecarT's microSD card.
 3. On the Booster screen, press ESC for the app list and select the MD/SideBlaster app.
 4. To return to Booster, power on and press X when the menu appears.
@@ -28,7 +28,7 @@ To hear OPL3 in action, download `OPL3DEMO.TOS`.
 ## Xpad
 
 MD/SideBlaster publishes your controllers as an
-[Xpad](https://github.com/neilrackett/atarist-xpad) block: a shared
+[Xpad](https://neilrackett.com/atarist/atarist-xpad) block: a shared
 state block, found through the cookie jar, carrying every button, stick
 and trigger rather than the four directions and one fire button a
 joystick can express. Software written for Xpad therefore gets the whole
@@ -65,7 +65,7 @@ to run together.
 
 ## Running it on your computer
 
-You can run MD/SideBlaster in [Hatari](https://www.hatari-emu.org) on your Mac or PC with [EmuMD](https://github.com/neilrackett/emumd), no Multi-device needed. There's no Bluetooth there, so the controllers are played from a script instead: `emu/pads.txt` connects three, and `make emu PADS=myscript.txt` plays your own.
+You can run MD/SideBlaster in [Hatari](https://www.hatari-emu.org) on your Mac or PC with [EmuMD](https://neilrackett.com/atarist/emumd), no Multi-device needed. There's no Bluetooth there, so the controllers are played from a script instead: `emu/pads.txt` connects three, and `make emu PADS=myscript.txt` plays your own.
 
     make emu        # the firmware in Hatari, with scripted controllers
     make emu-test   # boots it headless, then checks four slots and rumble from the ST

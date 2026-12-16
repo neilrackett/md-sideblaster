@@ -7,7 +7,7 @@
  * File: xpadstate.h
  * Description: Publish the connected controller as an Xpad block.
  *
- * Xpad (https://github.com/neilrackett/atarist-xpad) is a transport
+ * Xpad (https://neilrackett.com/atarist/atarist-xpad) is a transport
  * neutral shared state block, found through the cookie jar, that carries
  * every button, stick and trigger of a modern pad. Publishing one costs
  * the ST nothing: the block lives in the cartridge window, so a consumer

@@ -104,7 +104,7 @@ smooth.
 ### Under the hood
 
 MD/SideBlaster now runs on your computer, in Hatari, through
-[EmuMD](https://github.com/neilrackett/emumd): `make emu`, with the
+[EmuMD](https://neilrackett.com/atarist/emumd): `make emu`, with the
 controllers played from a script, and `make emu-test`, which boots it
 headless and checks the four slots and rumble from an ST program. To
 build for a host, cartridge-window addresses are kept in `uintptr_t`
@@ -116,7 +116,7 @@ is ARM-only, and `network_scan()` lost its nested functions.
 ### Xpad: the whole controller, not just four directions and fire
 
 MD/SideBlaster now publishes your controller as an
-[Xpad](https://github.com/neilrackett/atarist-xpad) block: a shared
+[Xpad](https://neilrackett.com/atarist/atarist-xpad) block: a shared
 state block, found through the cookie jar, carrying every button, both
 sticks and both triggers rather than the four directions and one fire
 button a joystick can express. Software written for Xpad gets the whole
