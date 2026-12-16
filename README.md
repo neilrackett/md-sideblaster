@@ -4,7 +4,7 @@ Microfirmware for the [SidecarTridge Multi-device](https://sidecartridge.com) by
 
 ## Introduction
 
-<img src="./desc/sidepad.png" width="640" height="400" alt="MD/SideBlaster settings" />
+<img src="./desc/hero.webp" width="640" height="400" alt="MD/SideBlaster: An OPL3 in your SidecarT" />
 
 MD/SideBlaster (formerly MD/Sidepad) enables your SidecarTridge Multi-device to connect up to four Bluetooth gamepads and play OPL3 music on your Atari ST.
 
