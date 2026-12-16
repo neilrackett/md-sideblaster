@@ -72,6 +72,16 @@ jobs:
       # an image named after the app's own version and never found one.
       run: curl -sL https://github.com/sidecartridge/atarist-toolkit-docker/releases/latest/download/install_atarist_toolkit_docker.sh | bash
 
+    - name: Make sure the toolkit image is there
+      # As in release.yml: Docker Hub rate-limits GitHub's runners, so
+      # the image comes from Google's mirror of it when the installer
+      # could not pull it.
+      run: |
+        img=logronoide/atarist-toolkit-docker-x86_64:latest
+        docker image inspect "$img" > /dev/null 2>&1 && exit 0
+        docker pull "mirror.gcr.io/$img"
+        docker tag "mirror.gcr.io/$img" "$img"
+
     - name: Build
       # No APP_UUID_KEY on purpose. The Makefile falls back to the sample
       # UUID, which is all a build check needs, and it keeps this working
