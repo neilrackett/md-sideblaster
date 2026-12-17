@@ -265,6 +265,71 @@ int main(void)
               "delays held back to the next write keep its spacing");
     }
 
+    /* A lull: a write, then nothing but time for a while, as when a game
+     * goes quiet between two sounds. The resident sends the time in
+     * pieces of at most SB_PEND_MAX ($4000) frames, so the RP places
+     * nothing meanwhile. Positions wrap every 65,536 frames (2.6 s), and
+     * the first write after a lull of 1.3 s or more used to be compared
+     * with the last one placed before it, read as earlier, held at that
+     * stale frame until the count came round again, and bunched with the
+     * writes after it. Every lull must leave the writes where their time
+     * says, a tick apart. */
+    {
+        const double secs[] = {0.5, 1.5, 2.0, 2.5, 4.0};
+        const uint16_t tick = 45; /* a 560 Hz tick, in frames */
+
+        for (unsigned j = 0; j < sizeof secs / sizeof secs[0]; j++) {
+            unsigned hooks = (unsigned)(secs[j] * 50), k;
+            uint16_t t = 0, tc = 0, pend = 0, at, p1, p2, p3;
+            char what[80];
+
+            sbstream_reset(&s, SOUND_LATENCY);
+            heard = 3000;
+            ev[0] = 0xB030;
+            sbstream_frame(&s, heard, t, t, ev, 1, overflow, NULL);
+            drain(pos, word, 10);
+            p1 = pos[0];
+            for (unsigned h = 0; h < hooks; h++) {
+                heard = (uint16_t)(heard + 500);
+                t = (uint16_t)(t + 500);
+                pend = (uint16_t)(pend + 500);
+                at = tc;
+                k = 0;
+                if (pend >= 0x4000) {
+                    ev[k++] = SBSTREAM_DELAY;
+                    ev[k++] = pend;
+                    tc = (uint16_t)(tc + pend);
+                    pend = 0;
+                }
+                sbstream_frame(&s, heard, t, at, ev, k, overflow, NULL);
+            }
+            /* the next hook tick: what was held, and two writes a
+             * tick apart */
+            heard = (uint16_t)(heard + 500);
+            t = (uint16_t)(t + 500);
+            pend = (uint16_t)(pend + 500 - tick);
+            at = tc;
+            k = 0;
+            ev[k++] = SBSTREAM_DELAY;
+            ev[k++] = pend;
+            ev[k++] = 0xB031;
+            ev[k++] = SBSTREAM_DELAY;
+            ev[k++] = tick;
+            ev[k++] = 0xB032;
+            sbstream_frame(&s, heard, t, at, ev, k, overflow, NULL);
+            n = drain(pos, word, 10);
+            p2 = n > 0 ? pos[0] : 0;
+            p3 = n > 1 ? pos[1] : 0;
+            at = (uint16_t)(p1 + (hooks + 1) * 500u - tick);
+            printf("    after %.1f s: placed %d frames from its time, "
+                   "%d apart\n", secs[j], (int16_t)(uint16_t)(p2 - at),
+                   (int16_t)(uint16_t)(p3 - p2));
+            snprintf(what, sizeof what,
+                     "a %.1f s lull leaves the next writes on time", secs[j]);
+            check(n == 2 && p2 == at && (uint16_t)(p3 - p2) == tick, what);
+        }
+    }
+
     printf("\nsbstream: levels\n\n");
     check(sblevels_log(0) == 0 && sblevels_log(1) == 0 &&
               sblevels_log(2) == 16 && sblevels_log(3) == 24 &&

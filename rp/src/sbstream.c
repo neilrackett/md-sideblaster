@@ -54,7 +54,6 @@ void sbstream_frame(sbstream *s, uint16_t heard, uint16_t now, uint16_t first,
     s->synced = true;
     s->offset = est;
     s->still = 0;
-    s->lastPos = (uint16_t)(heard + s->latency - (uint16_t)(now - first));
   } else if (now == s->lastNow) {
     /* No time has passed in the stream: either a tick of the program's
      * fell between two of ours, or it does not keep time at all. After
@@ -92,10 +91,14 @@ void sbstream_frame(sbstream *s, uint16_t heard, uint16_t now, uint16_t first,
       if (w != SBSTREAM_BANK0 && w != SBSTREAM_BANK1 && w != SBSTREAM_RESET)
         continue;
     }
-    /* Never earlier than what came before it: a smoothing step back
-     * must not reorder writes. */
+    /* Never earlier than what is still waiting: a smoothing step back
+     * must not reorder writes. Only while something waits: after a lull
+     * of 1.3 s, half the count's wrap, the last write placed reads as
+     * later than this one, which would be held until the count came
+     * round again, and the writes after it bunched up behind it. */
     pos = (uint16_t)(t + s->offset);
-    if ((int16_t)(uint16_t)(pos - s->lastPos) < 0) pos = s->lastPos;
+    if (s->head != s->tail && (int16_t)(uint16_t)(pos - s->lastPos) < 0)
+      pos = s->lastPos;
     s->lastPos = pos;
     put(s, pos, w, overflow, ctx);
   }

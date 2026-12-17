@@ -67,7 +67,7 @@ typedef struct {
   uint16_t offset;  /* frame = stream time + offset */
   uint16_t lastNow; /* the stream time the last frame reported */
   uint8_t still;    /* frames in a row in which it did not move */
-  uint16_t lastPos; /* the latest frame anything was placed at */
+  uint16_t lastPos; /* the frame the last event was placed at */
   /* the events, oldest first. The ST never splits a delay from its
    * count across two frames. */
   sbstream_event q[SBSTREAM_QUEUE];
