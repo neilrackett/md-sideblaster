@@ -38,10 +38,10 @@ TEST_SRC    = $(TEST)/dmatest.c $(TEST)/dmatest_s.S
 TEST_DEP    = $(TEST_SRC) $(SRC)/blaster.h $(SRC)/blaster_emu.h
 
 .PHONY: all clean
-all: $(DIST)/BLASTER.PRG $(DIST)/DMATEST.PRG $(DIST)/SNDCLR.PRG $(DIST)/SBTEST.PRG \
+all: $(DIST)/DMAEMU.PRG $(DIST)/DMATEST.PRG $(DIST)/SNDCLR.PRG $(DIST)/SBTEST.PRG \
      $(DIST)/SBYM.PRG
 
-$(DIST)/BLASTER.PRG: $(TSR_DEP) | $(DIST)
+$(DIST)/DMAEMU.PRG: $(TSR_DEP) | $(DIST)
 	$(CC) $(CFLAGS) $(CMINIPRE) $(TSR_SRC) $(CMINIPOST) -o $@
 
 $(DIST)/DMATEST.PRG: $(TEST_DEP) | $(DIST)

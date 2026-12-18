@@ -16,7 +16,7 @@ CC          = m68k-atari-mint-gcc
 WARNINGS    = -Wall -Wextra -Werror
 CFLAGS      = $(WARNINGS) -O2 -fomit-frame-pointer -m68000 -Isrc -std=gnu99
 
-# libcmini, as BLASTER.PRG has it: crt0.o first, TOS starts at the text.
+# libcmini, as DMAEMU.PRG has it: crt0.o first, TOS starts at the text.
 # OPL3DEMO.map says where everything is, for Hatari's profiler.
 CMINI       = /freemint/libcmini
 CMINIPRE    = -nostdlib -I$(CMINI)/include $(CMINI)/lib/crt0.o

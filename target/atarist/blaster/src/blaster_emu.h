@@ -6,7 +6,7 @@
 /**
  * File: blaster_emu.h
  * Description: State shared by the C and asm halves of the MD/SideBlaster
- * DMA sound emulator, BLASTER.PRG. Its public API is blaster.h.
+ * DMA sound emulator, DMAEMU.PRG. Its public API is blaster.h.
  *
  * The .S files are run through cpp and take their offsets from the
  * defines below. Each define is checked against the C struct it

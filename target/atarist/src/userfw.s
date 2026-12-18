@@ -1201,7 +1201,7 @@ sb_timera_off:
 
 ; sb_isr — Timer A, a stream's sample: the ring frame's three longs, $08
 ; 0 a 0, $09 0 b 0 and $0A 0 c 0, each a register select at $FF8800 and
-; its volume at $FF8802 in one MOVE.L, as BLASTER's replay writes them,
+; its volume at $FF8802 in one MOVE.L, as DMAEMU's replay writes them,
 ; read from the ring in the cartridge window itself. It keeps one
 ; register: the read pointer is read PC-relative and stored through an
 ; address sb_install writes in (sb_isr_store), since the code runs from

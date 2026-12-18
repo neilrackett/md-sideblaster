@@ -50,7 +50,7 @@
 #include "pico/time.h"
 #include "sbstream.h"
 #include "ymconv.h" /* and dbopl.h, which has no guard against twice */
-/* BLASTER's table of three YM volumes for each 8-bit sample, which the
+/* DMAEMU's table of three YM volumes for each 8-bit sample, which the
  * stream to an ST without DMA plays: one table for both. And the SBLA
  * API's levels, which a record is, after their seq. */
 #include "../../target/atarist/blaster/src/blaster.h"

@@ -2,16 +2,16 @@
 # Copyright (C) 2026 Neil Rackett
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Run DMATEST under Hatari, with or without BLASTER, and relay its output.
+"""Run DMATEST under Hatari, with or without DMAEMU, and relay its output.
 
 Adapted from atarist-xpad's test/run-hatari.py. Both programs go in the
-AUTO folder of a floppy image, BLASTER first, because TOS 1.02 cannot
+AUTO folder of a floppy image, DMAEMU first, because TOS 1.02 cannot
 autostart a program from the desktop (Hatari's --auto needs 1.04) and
 because a floppy keeps AUTO in the order the files were copied. DMATEST
 ends with "DMATEST-DONE <failures>"; this waits for that line and exits
 with the count.
 
-    run-hatari.py --machine st --tos tos102uk.img          # ST + BLASTER
+    run-hatari.py --machine st --tos tos102uk.img          # ST + DMAEMU
     run-hatari.py --machine ste --tos tos162uk.img --no-tsr  # the reference
     run-hatari.py --matrix                                  # all of them
 
@@ -60,25 +60,25 @@ EMUTOS_GLOBS = [
 
 INSTALLED = "STE DMA sound on $FF8900"
 
-# name, machine, TOS image, BLASTER in AUTO, warm reset and run again,
-# a line BLASTER must print, the DMATEST failure count expected, and
+# name, machine, TOS image, DMAEMU in AUTO, warm reset and run again,
+# a line DMAEMU must print, the DMATEST failure count expected, and
 # what else goes in AUTO: "hide" runs SNDCLR first to hide the DMA sound
-# from _SND, "twice" runs BLASTER a second time
+# from _SND, "twice" runs DMAEMU a second time
 MATRIX = [
-    # no cookie jar: BLASTER makes one, and a warm reset must not leave
+    # no cookie jar: DMAEMU makes one, and a warm reset must not leave
     # _p_cookies pointing at it, or the second boot says "Already installed"
     ("ST, TOS 1.02, warm reset", "st", "tos102uk.img", True, True,
      INSTALLED, 0, ""),
-    ("ST, TOS 1.04, BLASTER run twice", "st", "tos104uk.img", True, False,
+    ("ST, TOS 1.04, DMAEMU run twice", "st", "tos104uk.img", True, False,
      "Already installed", 0, "twice"),
     ("ST, EmuTOS", "st", "emutos", True, False, INSTALLED, 0, ""),
     ("STE, TOS 1.62 (reference)", "ste", "tos162uk.img", False, False,
      None, 0, ""),
-    ("STE, TOS 1.62: _SND stops BLASTER", "ste", "tos162uk.img", True,
+    ("STE, TOS 1.62: _SND stops DMAEMU", "ste", "tos162uk.img", True,
      False, "_SND already reports DMA sound", 0, ""),
     # With _SND hiding it, only the probe can tell. DMATEST then fails its
     # cookie check, which is the one failure expected.
-    ("STE, TOS 1.62: the probe stops BLASTER", "ste", "tos162uk.img", True,
+    ("STE, TOS 1.62: the probe stops DMAEMU", "ste", "tos162uk.img", True,
      False, "This machine has DMA sound", 1, "hide"),
 ]
 
@@ -112,8 +112,8 @@ def find_tos(name):
 def make_floppy(folder, tsr, hide_dma=False, twice=False):
     image = os.path.join(folder, "test.st")
     programs = ((["SNDCLR.PRG"] if hide_dma else []) +
-                (["BLASTER.PRG"] if tsr else []) +
-                (["BLASTER.PRG:BLAST2.PRG"] if twice else []) +
+                (["DMAEMU.PRG"] if tsr else []) +
+                (["DMAEMU.PRG:DMAEMU2.PRG"] if twice else []) +
                 ["DMATEST.PRG"])
     subprocess.run(["mformat", "-i", image, "-f", "720", "-C", "::"],
                    check=True)
@@ -133,7 +133,7 @@ def run(machine, tos, tsr, record=None, quiet=False, reset=False,
     """Boot, wait for the sentinel, return the failure count (or 2).
 
     With reset, warm-reset once DMATEST is done and run it all again: the
-    second count is the one returned. With expect, BLASTER must print a
+    second count is the one returned. With expect, DMAEMU must print a
     line starting so on every boot, or the result is 2."""
     hatari = find_hatari()
     if not hatari:

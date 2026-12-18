@@ -8,7 +8,7 @@
  * Description: Functional test and bench for STE DMA sound, real or
  * emulated.
  *
- * Runs from AUTO after BLASTER.PRG on a plain ST, or on its own on an
+ * Runs from AUTO after DMAEMU.PRG on a plain ST, or on its own on an
  * STE as the reference: every test has to pass on both. It prints one
  * line per test, PASS or FAIL, then BENCH lines, then
  * "DMATEST-DONE <failures>" for the Hatari harness to wait for.

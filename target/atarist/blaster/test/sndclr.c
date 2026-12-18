@@ -7,8 +7,8 @@
  * File: sndclr.c
  * Description: Test helper: clear the _SND cookie's DMA bit.
  *
- * Run from AUTO before BLASTER on an STE, it makes the machine look like
- * one whose TOS does not report DMA sound, so that only BLASTER's probe
+ * Run from AUTO before DMAEMU on an STE, it makes the machine look like
+ * one whose TOS does not report DMA sound, so that only DMAEMU's probe
  * of $FF8901 stands between it and real hardware. Hatari will not run
  * the TOS versions without a cookie jar on an STE, which is the case
  * the probe is for.

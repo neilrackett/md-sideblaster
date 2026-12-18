@@ -40,7 +40,7 @@ blaster:
 	ST_WORKING_FOLDER=$(CURDIR) stcmd make -C target/atarist/blaster
 
 ## Orb, MD/SideBlaster's OPL3 demo: the music and the sphere's tables are
-## generated on the host, then the program is built like BLASTER.PRG.
+## generated on the host, then the program is built like DMAEMU.PRG.
 .PHONY: demo
 demo:
 	python3 examples/opl3demo/tools/compose.py examples/opl3demo/src/song.h

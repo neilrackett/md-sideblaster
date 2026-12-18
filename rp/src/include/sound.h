@@ -67,7 +67,7 @@
  * Hz). A ring frame is three longs, $08 0 a 0, $09 0 b 0
  * and $0A 0 c 0, and four spare bytes: a Timer A interrupt on the ST
  * writes each long to $FF8800, a register select and its value, three
- * YM volumes that sum to the sample (BLASTER's table, ymtab.h).
+ * YM volumes that sum to the sample (DMAEMU's table, ymtab.h).
  *
  * MIX: mono, 8-bit signed, at the program's rate (2,410-25,033 Hz), for
  * a program to mix with its own sound: a ring frame is one byte, which
