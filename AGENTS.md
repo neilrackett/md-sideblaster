@@ -300,6 +300,7 @@ Phase 1 of MD/SideBlaster: `DMAEMU.PRG`, a standalone AUTO-folder TSR that makes
   - **Not supported:** GPIP7, software that does not check `_SND`, and software that probes `$FF8900` through a bus error handler of its own.
   - **Other instructions.** Anything the decoder does not do (indexed modes, `ori`/`andi`, `movem`, `-(A7)`) is logged in `blaster_log` and bombs, as on a plain ST.
   - **Speed.** The output runs 0.17% fast.
+  - **A start is 10 ms late.** The YM is quiet at the bottom of its range and the replay's silence is the middle, so jumping from one to the other clicked (it was heard in Flashback). The ramp ISR in `replay.S` (`replay_isrRamp`) plays samples from -128 up to 0 over 65 Timer D ticks first, while the counter stands at the frame start, then puts the replay ISR in `$110`. A mode change during the ramp only changes which replay ISR it hands over to.
 - **Phase 2** (the Multi-device backend) has started with the OPL3; see the next section. Its other half, the RP doing DMAEMU's replay, is not started: see "Not done yet".
 
 ## MD/SideBlaster OPL3 (`rp/src/sound.c`, `sbstream.c`, `rp/src/opl/`, `userfw.s`)

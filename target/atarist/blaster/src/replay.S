@@ -80,6 +80,29 @@ _replay_isrStereo:
         .globl  _replay_stepStereo
         ADVANCE_AND_OUT _replay_stepStereo
 
+| The ramp, which comes before either. The YM is quiet at the bottom of
+| its range and the replay's silence is the middle, so going straight
+| from one to the other clicks. This plays samples from -128 up to 0,
+| two levels a tick, then hands over to the replay ISR in _replay_rampTo:
+| 65 ticks, 10 ms. The position stands still meanwhile, so the program's
+| sound starts 10 ms late.
+        .ascii  "XBRA"
+        .ascii  "SBLA"
+        .globl  _replay_oldRamp
+_replay_oldRamp:
+        .long   0
+        .globl  _replay_isrRamp
+_replay_isrRamp:
+        move.l  %d0,-(%sp)
+        move.l  %a0,-(%sp)
+        moveq   #0,%d0
+        move.b  _replay_rampSample,%d0
+        bne.s   1f
+        move.l  _replay_rampTo,0x110.w  | 0, the replay's silence: hand over
+1:      addq.b  #2,_replay_rampSample
+        BACKEND_OUT
+        bra     isr_tail
+
 | The frame has ended: loop or stop, in C. d0 and a0 are saved already;
 | d1 and a1 are the rest of what C may clobber.
 isr_frameEnd:

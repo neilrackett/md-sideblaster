@@ -10,7 +10,9 @@
  * While playback runs this owns Timer D, which TOS uses as the serial
  * port's baud rate clock, and the YM's three channels. Both are given
  * back when it stops: Timer D at the baud rate TOS had, the YM with its
- * mixer and volumes as they were.
+ * mixer and volumes as they were. Starting goes through the ramp in
+ * replay.S, so the YM's volumes climb to the replay's silence over 10 ms
+ * rather than jumping there with a click.
  *
  * Timer D at /4 with data 98 runs at 2457600 / 4 / 98 = 6269 Hz, 0.17%
  * above the STE's 6258 Hz. Faster rates are decimated by stepping 2, 4
@@ -33,8 +35,10 @@
 /* replay.S */
 extern void replay_isrMono(void);
 extern void replay_isrStereo(void);
+extern void replay_isrRamp(void);
 extern uint32_t replay_oldMono;
 extern uint32_t replay_oldStereo;
+extern uint32_t replay_oldRamp;
 extern char replay_stepMono[];
 extern char replay_stepStereo[];
 
@@ -42,6 +46,10 @@ volatile uint8_t *const blaster_mfp = (volatile uint8_t *)0xFFFFFA00;
 
 /* Three $0R00VV00 longs a level, and one spare to make it 16 bytes. */
 uint32_t sw_ymtab[256][4];
+
+/* The ramp's next sample, and the ISR it hands over to at 0. */
+volatile uint8_t replay_rampSample;
+uint32_t replay_rampTo;
 
 static uint8_t playing;
 static uint8_t stereo = 1;
@@ -79,8 +87,12 @@ static uint32_t isrFor(int st) {
   return st ? (uint32_t)replay_isrStereo : (uint32_t)replay_isrMono;
 }
 
-static int vectorIsOurs(void) {
+static int vectorIsReplay(void) {
   return VEC_TIMER_D == isrFor(0) || VEC_TIMER_D == isrFor(1);
+}
+
+static int vectorIsOurs(void) {
+  return vectorIsReplay() || VEC_TIMER_D == (uint32_t)replay_isrRamp;
 }
 
 void backend_init(uint8_t tddr) {
@@ -103,8 +115,10 @@ void backend_start(void) {
   if (!vectorIsOurs()) {
     replay_oldMono = VEC_TIMER_D;
     replay_oldStereo = VEC_TIMER_D;
+    replay_oldRamp = VEC_TIMER_D;
   }
-  VEC_TIMER_D = isrFor(stereo);
+  replay_rampSample = 0x80; /* -128 */
+  VEC_TIMER_D = (uint32_t)replay_isrRamp;
   blaster_mfp[MFP_TDDR] = TIMER_D_DATA;
   blaster_mfp[MFP_TCDCR] =
       (uint8_t)((blaster_mfp[MFP_TCDCR] & 0xF0) | TIMER_D_PRESCALE_4);
@@ -140,7 +154,8 @@ void backend_setMode(uint8_t mode) {
   *(volatile int16_t *)(replay_stepMono + 2) = step;
   *(volatile int16_t *)(replay_stepStereo + 2) = step;
   stereo = (uint8_t)st;
-  if (playing && vectorIsOurs()) VEC_TIMER_D = isrFor(st);
+  replay_rampTo = isrFor(st);
+  if (playing && vectorIsReplay()) VEC_TIMER_D = isrFor(st);
 }
 
 /* Master is 0-40 (-80 to 0 dB), left and right 0-20 (-40 to 0 dB), all
