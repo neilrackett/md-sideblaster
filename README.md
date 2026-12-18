@@ -65,6 +65,26 @@ Only one provider may own the cookie at a time, so MD/SideBlaster and
 another provider such as COMpad are alternatives rather than something
 to run together.
 
+## Adding it to your own software
+
+Your own games and apps can use MD/SideBlaster's OPL3, MIDI and Xpad
+controllers. Programs built on [STDL](https://neilrackett.com/atarist/atarist-stdl)
+need only a few calls. Any other program can include
+[`adlib.h`](target/atarist/blaster/src/adlib.h): the comment at the top
+is the porting guide.
+
+This repo also includes a skill for coding agents,
+[`.claude/skills/sideblaster`](.claude/skills/sideblaster/SKILL.md),
+which takes them through both routes and testing in EmuMD, and points
+them to the Xpad skill for controllers. To use it, paste something like
+this into your agent:
+
+```text
+Take a look at https://github.com/neilrackett/md-sideblaster and read its
+sideblaster skill, then add MD/SideBlaster support to my game: its music
+on the OPL3, and Xpad controllers with rumble.
+```
+
 ## Running it on your computer
 
 You can run MD/SideBlaster in [Hatari](https://www.hatari-emu.org) on your Mac or PC with [EmuMD](https://neilrackett.com/atarist/emumd), no Multi-device needed. There's no Bluetooth there, so the controllers are played from a script instead: `emu/pads.txt` connects three, and `make emu PADS=myscript.txt` plays your own.
